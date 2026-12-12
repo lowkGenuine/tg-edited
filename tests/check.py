@@ -18,9 +18,10 @@ with tempfile.TemporaryDirectory() as work:
         dst.parent.mkdir(parents=True, exist_ok=True)
         run("curl", "--retry", "3", "-fsSL", f"https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/{rev}/{name}", "-o", dst)
 
+    atomic = "submodules/SSignalKit/SwiftSignalKit/Source/Atomic.swift"
     run("git", "init", "-q")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(download, files))
+        list(pool.map(download, files + [atomic]))
     for patch in patches:
         run("git", "apply", "--whitespace=error", str(patch))
     for name in files:
@@ -43,3 +44,10 @@ with tempfile.TemporaryDirectory() as work:
     assert "sendMessage(" not in patches[1].read_text()
     assert "TGEdited" in source("BlockedPeers")
     print("Both patches applied, six files parsed, menu order and fixture boundaries checked.")
+
+    interaction = source("ChatControllerInteraction")
+    state = interaction[interaction.index("    private struct Original {"):interaction.index("    public var summarizedMessageIds:")]
+    template = (root / "tests/Reveal.swift").read_text()
+    (Path(work) / "main.swift").write_text(template.replace("    // INSERT_STATE", state))
+    run("swiftc", atomic, "main.swift", "-o", "reveal")
+    run("./reveal")
