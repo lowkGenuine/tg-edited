@@ -64,12 +64,6 @@ jobs:
           run-id: ${{ needs.artifact.outputs.build }}
           github-token: ${{ github.token }}
           path: download
-      - uses: actions/checkout@v5
-        with:
-          repository: mishanaer/showtime
-          ref: 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
-          path: showtime
-          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -86,6 +80,47 @@ jobs:
             evidence/actions.json
             evidence/checkpoints.json
             evidence/take.json
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: Simulator-frames
+          path: |
+            evidence/*.png
+            evidence/*.log
+            evidence/*.json
+          if-no-files-found: warn
+          compression-level: 0
+
+  render:
+    needs: record
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishanaer/showtime
+          ref: 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
+          path: showtime
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: Native-take
+          path: evidence
+      - name: Check compositor and source recording
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 -m pip install -r showtime/requirements.txt
+          python3 showtime/scripts/showtime_doctor.py
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height,duration,nb_frames evidence/native-capture.mp4
       - name: Compose MP4 with Showtime and apply 150% focus move
         run: python3 recording/record.py --render --showtime showtime --output evidence
       - uses: actions/upload-artifact@v5

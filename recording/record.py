@@ -69,6 +69,7 @@ class Demo:
         event["time"] = time.monotonic() - self.start
         command(*args)
         self.events.append(event)
+        print(f"Input {name} at {event['time']:.3f}s", flush=True)
         time.sleep(0.42)
 
     def checkpoint(self, name):
@@ -130,7 +131,7 @@ class Demo:
 
     def record(self):
         self.simctl("install", self.simulator, str(self.app))
-        self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged", "--batteryLevel", "100")
+        self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "discharging", "--batteryLevel", "100")
         self.prepare()
         raw = self.run / "native-capture.mp4"
         log_path = self.run / "recorder.log"

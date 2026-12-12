@@ -23,8 +23,6 @@ xcrun simctl bootstatus "$device" -b &
 boot=$!
 export HOMEBREW_NO_AUTO_UPDATE=1
 brew install cameroncooke/axe/axe tddworks/tap/baguette
-command -v ffmpeg >/dev/null || brew install ffmpeg
-python3 -m pip install -r showtime/requirements.txt
 xcrun swiftc -O recording/Read.swift -o vision
 wait "$boot"
 baguette heal --udid "$device"
@@ -38,7 +36,6 @@ for attempt in {1..8}; do
   fi
   sleep 3
 done
-python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
 app=$(find "$RUNNER_TEMP/package" -type d -name '*.app' -prune | head -1)
 collect_diagnostics() {
   xcrun simctl io "$device" screenshot evidence/failure.png || true
