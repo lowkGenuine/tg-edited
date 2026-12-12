@@ -1,0 +1,46 @@
+name: Recheck simulator archive
+on:
+  push:
+    branches: [main]
+    paths: ['ci/smoke.sh']
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run ID containing TGEdited-Simulator
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: source
+        env:
+          REQUESTED: ${{ inputs.build_run }}
+        run: |
+          run=${REQUESTED:-$(head -1 recording/replay.txt)}
+          [[ "$run" =~ ^[0-9]+$ ]]
+          echo "id=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          name: TGEdited-Simulator
+          run-id: ${{ steps.source.outputs.id }}
+          github-token: ${{ github.token }}
+          path: download
+      - name: Verify the archived chat and draft on a single display
+        run: |
+          ditto -x -k download/TGEdited-Simulator.zip "$RUNNER_TEMP/package"
+          export APP_PATH="$RUNNER_TEMP/package/Telegram.app"
+          test -d "$APP_PATH"
+          bash ci/smoke.sh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: Simulator-evidence
+          path: evidence/

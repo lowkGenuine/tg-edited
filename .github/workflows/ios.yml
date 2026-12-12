@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['telegram.rev', 'ci/**', 'feature/**', 'demo/**', '.github/workflows/ios.yml']
+    paths: ['telegram.rev', 'ci/build.sh', 'ci/modules.py', 'ci/simulator.json', 'feature/**', 'demo/**']
 permissions:
   contents: read
 concurrency:
