@@ -1,0 +1,259 @@
+diff --git a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
+--- a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
++++ b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
+@@ -379,6 +379,46 @@
+     public var enableFullTranslucency: Bool = true
+     public var chatIsRotated: Bool = true
+     public var canReadHistory: Bool = false
++    // Owned by one chat. Layout may read these values on Telegram's background layout queue.
++    private struct Original {
++        let edited: String
++        let text: String
++        var revealed: Bool
++    }
++    private let originals = Atomic<[EngineMessage.Id: Original]>(value: [:])
++
++    public func setOriginal(_ text: String?, for id: EngineMessage.Id, edited: String) {
++        _ = self.originals.modify { current in
++            var result = current
++            result[id] = text.map { Original(edited: edited, text: $0, revealed: false) }
++            return result
++        }
++    }
++
++    public func original(for id: EngineMessage.Id, edited: String, revealed: Bool) -> String? {
++        return self.originals.with { values in
++            guard let entry = values[id], entry.edited == edited, entry.revealed == revealed else {
++                return nil
++            }
++            return entry.text
++        }
++    }
++
++    public func revealOriginal(for id: EngineMessage.Id, edited: String) {
++        var changed = false
++        _ = self.originals.modify { current in
++            guard let entry = current[id], entry.edited == edited, !entry.revealed else { return current }
++            var result = current
++            result[id]?.revealed = true
++            changed = true
++            return result
++        }
++        if changed {
++            let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.22
++            self.requestMessageUpdate(id, false, ControlledTransition(duration: duration, curve: .easeInOut, interactive: false))
++        }
++    }
++
+     public var summarizedMessageIds: Set<EngineMessage.Id> = Set()
+     public var focusedTextInputIsMedia: Bool = false
+     public var focusedPollAddOptionMessageId: EngineMessage.Id?
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -495,6 +495,12 @@
+     guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
+         return .single(ContextController.Items(content: .list([])))
+     }
++    let messages = messages.map { message -> EngineRawMessage in
++        if let original = controllerInteraction.original(for: message.id, edited: message.text, revealed: true) {
++            return message.withUpdatedText(original)
++        }
++        return message
++    }
+     if let message = messages.first {
+         if message.id.namespace < 0 {
+             return .single(ContextController.Items(content: .list([])))
+@@ -2381,6 +2387,22 @@
+             if !actions.isEmpty {
+                 actions.insert(.separator, at: 0)
+             }
++            if messages.count == 1, message.media.isEmpty,
++               controllerInteraction.original(for: message.id, edited: message.text, revealed: false) != nil {
++                actions.insert(.action(ContextMenuActionItem(text: "Show Original", icon: { theme in
++                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: theme.actionSheet.primaryTextColor)
++                }, action: { controller, finish in
++                    let reveal = {
++                        controllerInteraction.revealOriginal(for: message.id, edited: message.text)
++                    }
++                    if let controller {
++                        controller.dismiss(completion: reveal)
++                    } else {
++                        finish(.default)
++                        reveal()
++                    }
++                })), at: 0)
++            }
+             actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: false, info: .edited, usesInfoRowMetrics: showsBubblelessInfoRows, stats: MessageReadStats(reactionCount: 0, peers: [], readTimestamps: [:]), action: nil), false), at: 0)
+         }
+         
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+@@ -55,6 +55,66 @@
+     }
+ }
+ 
++// Temporary copies of Telegram's own rendered line fragments. Never lay out a second label.
++private struct OriginalTextFrame {
++    let image: CGImage
++    let frame: CGRect
++    let lines: [CGRect]
++
++    init?(_ node: InteractiveTextNode) {
++        let bounds = node.bounds
++        guard !bounds.isEmpty, bounds.height <= 1024, let layout = node.cachedLayout else { return nil }
++        let lines = layout.linesRects()
++        guard !lines.isEmpty, lines.count <= 12 else { return nil }
++        node.displayContentsImmediately()
++        let rendered = UIGraphicsImageRenderer(size: bounds.size).image { context in
++            node.layer.render(in: context.cgContext)
++        }
++        guard let image = rendered.cgImage else { return nil }
++        self.image = image
++        self.frame = node.frame
++        self.lines = lines
++    }
++
++    func animate(in container: CALayer, entering: Bool) {
++        let now = container.convertTime(CACurrentMediaTime(), from: nil)
++        let height = self.frame.height
++        var top: CGFloat = 0.0
++        for (index, line) in self.lines.enumerated() {
++            let bottom = index + 1 == self.lines.count ? height :
++                min(height, floor((line.maxY + self.lines[index + 1].minY) * 0.5 + 2.0))
++            guard bottom > top else { continue }
++            let strip = CALayer()
++            strip.contents = self.image
++            strip.contentsRect = CGRect(x: 0.0, y: top / height, width: 1.0, height: (bottom - top) / height)
++            strip.frame = CGRect(x: self.frame.minX, y: self.frame.minY + top, width: self.frame.width, height: bottom - top)
++            strip.opacity = entering ? 1.0 : 0.0
++            container.addSublayer(strip)
++            top = bottom
++
++            let em = line.height
++            let times: [NSNumber] = entering ? [0, 0.12, 0.24, 0.40, 0.65, 0.84, 1] : [0, 0.35, 1]
++            func track(_ path: String, _ values: [CGFloat]) -> CAKeyframeAnimation {
++                let keyframes = CAKeyframeAnimation(keyPath: path)
++                keyframes.keyTimes = times
++                keyframes.values = values.map { NSNumber(value: Double($0)) }
++                keyframes.duration = entering ? 0.6 : 0.155
++                return keyframes
++            }
++            let group = CAAnimationGroup()
++            group.animations = [
++                track("transform.translation.y", (entering ? [0.52, 0.32, 0.06, -0.034, 0.006, -0.002, 0] : [0, -0.10, -0.52]).map { CGFloat($0) * em }),
++                track("transform.scale", entering ? [0.70, 0.78, 0.92, 1.03, 0.994, 1.002, 1] : [1, 0.98, 0.78]),
++                track("opacity", entering ? [0, 0.35, 0.96, 1, 1, 1, 1] : [1, 0.77, 0])
++            ]
++            group.duration = entering ? 0.6 : 0.155
++            group.beginTime = now + Double(index) * 0.04 + (entering ? 0.05 : 0)
++            group.fillMode = .backwards
++            strip.add(group, forKey: "originalPop")
++        }
++    }
++}
++
+ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
+     public final class ContainerNode: ASDisplayNode {
+     }
+@@ -73,6 +133,34 @@
+     
+     private var textHighlightingNodes: [LinkHighlightingNode] = []
+     
++    private var originalOverlay: CALayer?
++    private var displayedOriginal: String?
++
++    private func animateOriginal(from previous: OriginalTextFrame) {
++        let node = self.textNode.textNode
++        guard let container = node.layer.superlayer, let current = OriginalTextFrame(node) else { return }
++        let overlay = CALayer()
++        overlay.frame = container.bounds
++        self.originalOverlay = overlay
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        CATransaction.setCompletionBlock { [weak self, weak overlay] in
++            overlay?.removeFromSuperlayer()
++            if self?.originalOverlay === overlay {
++                self?.originalOverlay = nil
++            }
++        }
++        container.addSublayer(overlay)
++        previous.animate(in: overlay, entering: false)
++        current.animate(in: overlay, entering: true)
++        let hold = CABasicAnimation(keyPath: "opacity")
++        hold.fromValue = 0
++        hold.toValue = 0
++        hold.duration = 0.65 + Double(current.lines.count - 1) * 0.04
++        node.layer.add(hold, forKey: "originalHold")
++        CATransaction.commit()
++    }
++
+     private var cachedChatMessageText: CachedChatMessageText?
+     
+     private var textSelectionState: Promise<ChatControllerSubject.MessageOptionsInfo.SelectionState>?
+@@ -282,6 +370,7 @@
+                 let horizontalInset = layoutConstants.text.bubbleInsets.left + layoutConstants.text.bubbleInsets.right
+                 let textConstrainedSize = CGSize(width: min(maxTextWidth, constrainedSize.width - horizontalInset), height: constrainedSize.height)
+                 
++                let originalText = item.controllerInteraction.original(for: item.message.id, edited: item.message.text, revealed: true)
+                 var edited = false
+                 if item.attributes.updatingMedia != nil {
+                     edited = true
+@@ -296,7 +385,7 @@
+                 
+                 for attribute in item.message.attributes {
+                     if let attribute = attribute as? EditedMessageAttribute {
+-                        edited = !attribute.isHidden
++                        edited = !attribute.isHidden && originalText == nil
+                     } else if let attribute = attribute as? ViewCountMessageAttribute {
+                         viewCount = attribute.count
+                     } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
+@@ -448,6 +537,11 @@
+                 }
+                 
+                 
++                if let originalText {
++                    rawText = originalText
++                    messageEntities = []
++                    isTranslating = false
++                }
+                 if incoming && item.associatedData.isSuspiciousPeer, let entities = messageEntities {
+                     messageEntities = entities.filter(\.isShownFromSuspiciousPeer)
+                 }
+@@ -798,6 +892,16 @@
+                     
+                     return (boundingSize, { [weak self] animation, synchronousLoads, itemApply in
+                         if let strongSelf = self {
++                            let sameMessage = strongSelf.item?.message.id == item.message.id
++                            let switching = sameMessage && originalText != nil && strongSelf.displayedOriginal != originalText
++                            let previousFrame = switching && !UIAccessibility.isReduceMotionEnabled && strongSelf.view.window != nil
++                                ? OriginalTextFrame(strongSelf.textNode.textNode) : nil
++                            if !sameMessage || strongSelf.displayedOriginal != originalText {
++                                strongSelf.originalOverlay?.removeFromSuperlayer()
++                                strongSelf.originalOverlay = nil
++                                strongSelf.textNode.textNode.layer.removeAnimation(forKey: "originalHold")
++                            }
++                            strongSelf.displayedOriginal = originalText
+                             strongSelf.item = item
+                             if let updatedCachedChatMessageText = updatedCachedChatMessageText {
+                                 strongSelf.cachedChatMessageText = updatedCachedChatMessageText
+@@ -881,7 +985,7 @@
+                                     // A streamed reply grows with every draft, and the reveal brings each new glyph in
+                                     // itself: a cross-fade from the old text would put two copies of the same text at
+                                     // partial opacity on screen, so the whole message dims once per update.
+-                                    crossfadeContents: (hasDraft || hadDraft || strongSelf.textRevealController != nil) ? nil : { [weak strongSelf] sourceView in
++                                    crossfadeContents: (switching || hasDraft || hadDraft || strongSelf.textRevealController != nil) ? nil : { [weak strongSelf] sourceView in
+                                         guard let strongSelf else {
+                                             return
+                                         }
+@@ -900,6 +1004,9 @@
+                             ))
+                             animation.animator.updatePosition(layer: strongSelf.textNode.textNode.layer, position: realTextFrame.center, completion: nil)
+                             animation.animator.updateBounds(layer: strongSelf.textNode.textNode.layer, bounds: CGRect(origin: CGPoint(), size: realTextFrame.size), completion: nil)
++                            if let previousFrame {
++                                strongSelf.animateOriginal(from: previousFrame)
++                            }
+                             
+                             
+                             switch strongSelf.visibility {

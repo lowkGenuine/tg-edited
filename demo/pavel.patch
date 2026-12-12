@@ -1,0 +1,196 @@
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -1,4 +1,5 @@
+ import UIKit
++import TelegramAccountAuxiliaryMethods
+ import SwiftSignalKit
+ import Display
+ import TelegramCore
+@@ -179,6 +180,72 @@
+     return NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true)[0] + "/legacy"
+ }
+ 
++// Only compiled into the disposable, independently bundled simulator product.
++#if !targetEnvironment(simulator)
++#error("The edited-message fixture is for Simulator only")
++#endif
++enum EditedChatDemo {
++    static let me = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(910000001))
++    static let pavel = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(910000002))
++    static let messageId = MessageId(peerId: pavel, namespace: Namespaces.Message.Cloud, id: 1)
++    static let edited = "I love your designs! Your soo good as an ux ui designer and visual artist"
++    static let original = "LMAO i know u aint real designer! never been, I hate ur designs"
++    static let reply = "Aww thank you so much!"
++
++    private static func user(_ id: PeerId, _ name: String) -> TelegramUser {
++        return TelegramUser(id: id, accessHash: .personal(1), firstName: name, lastName: nil, username: nil,
++            phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil,
++            usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil,
++            profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
++    }
++
++    // Follow Tests/ComposerHarness/AppContext/HarnessAccount.swift: install the loopback proxy
++    // before accountWithId opens the fresh Postbox. SharedAccountContext performs the second open.
++    static func prepare(manager: AccountManager<TelegramAccountManagerTypes>, root: String,
++                        network: NetworkInitializationArguments, encryption: ValueBoxEncryptionParameters) -> Signal<Void, NoError> {
++        precondition(Bundle.main.bundleIdentifier == "org.lowkgenuine.TGEdited")
++        return manager.transaction { transaction -> AccountRecordId in
++            let _ = updateProxySettingsInteractively(transaction: transaction) { _ in
++                let local = ProxyServerSettings(host: "127.0.0.1", port: 1, connection: .socks5(username: nil, password: nil))
++                return ProxySettings(enabled: true, servers: [local], activeServer: local, useForCalls: false)
++            }
++            let id = transaction.createRecord([.environment(AccountEnvironmentAttribute(environment: .test))])
++            transaction.setCurrentId(id)
++            return id
++        }
++        |> mapToSignal { id -> Signal<AccountResult, NoError> in
++            return accountWithId(accountManager: manager, networkArguments: network, id: id,
++                encryptionParameters: encryption, supplementary: true, isSupportUser: false, rootPath: root,
++                beginWithTestingEnvironment: true, backupData: nil,
++                auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: nil),
++                shouldKeepAutoConnection: false)
++        }
++        |> mapToSignal { result -> Signal<Void, NoError> in
++            guard case let .unauthorized(account) = result else { return .complete() }
++            return account.postbox.transaction { transaction -> Void in
++                transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2,
++                    peerId: me, state: nil, invalidatedChannels: []))
++                transaction.updatePeersInternal([user(me, "Me"), user(pavel, "Pavel")]) { _, updated in updated }
++                transaction.replaceContactPeerIds([pavel])
++                transaction.updatePeerCachedData(peerIds: [pavel]) { _, _ in CachedUserData() }
++                let now = Int32(Date().timeIntervalSince1970)
++                let incoming = StoreMessage(id: messageId, customStableId: nil, globallyUniqueId: nil,
++                    groupingKey: nil, threadId: nil, timestamp: now - 120, flags: [.Incoming, .CountedAsIncoming],
++                    tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: pavel, text: edited,
++                    attributes: [EditedMessageAttribute(date: now - 30, isHidden: false)], media: [])
++                let _ = transaction.addMessages([incoming], location: .UpperHistoryBlock)
++                transaction.removeHole(peerId: pavel, threadId: nil, namespace: Namespaces.Message.Cloud,
++                    space: .everywhere, range: 1 ... (Int32.max - 1))
++                transaction.resetIncomingReadStates([pavel: [Namespaces.Message.Cloud:
++                    .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 0, maxKnownId: 1, count: 0, markedUnread: false)]])
++                transaction.updatePeerChatListInclusion(pavel, inclusion: .ifHasMessagesOrOneOf(
++                    groupId: .root, pinningIndex: nil, minTimestamp: nil))
++            }
++        }
++        |> take(1)
++    }
++}
++
+ private enum QueuedWakeup: Int32 {
+     case call
+     case backgroundLocation
+@@ -564,7 +631,8 @@
+         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+         })
+-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
++        let maybeAppGroupUrl: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
++            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+         
+         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
+         self.buildConfig = buildConfig
+@@ -707,11 +775,11 @@
+             LoggingSettings.defaultSettings = LoggingSettings(logToFile: false, logToConsole: false, redactSensitiveData: true)
+         }
+         
+-        let isUITest = CommandLine.arguments.contains("--ui-test")
+-
+-        let rootPath: String
+-        if isUITest {
+-            let testDataPath = appGroupUrl.path + "/telegram-ui-tests-data"
++        let isUITest = true
++
++        let rootPath: String
++        if isUITest {
++            let testDataPath = appGroupUrl.path + "/edited-chat-simulator"
+             let _ = try? FileManager.default.removeItem(atPath: testDataPath)
+             rootPath = rootPathForBasePath(testDataPath)
+         } else {
+@@ -1119,7 +1187,12 @@
+             }
+         }
+         
+-        let sharedContextSignal = currentPresentationDataAndSettings(accountManager: accountManager, systemUserInterfaceStyle: systemUserInterfaceStyle)
++        let sharedContextSignal = EditedChatDemo.prepare(manager: accountManager, root: rootPath,
++            network: networkArguments, encryption: encryptionParameters)
++        |> deliverOnMainQueue
++        |> mapToSignal { _ in
++            currentPresentationDataAndSettings(accountManager: accountManager, systemUserInterfaceStyle: systemUserInterfaceStyle)
++        }
+         |> map { initialPresentationDataAndSettings -> (AccountManager, InitialPresentationDataAndSettings) in
+             return (accountManager, initialPresentationDataAndSettings)
+         }
+@@ -1515,6 +1588,10 @@
+ 
+                     self.mainWindow.debugAction = nil
+                     self.mainWindow.viewController = context.rootController
++                    if firstTime {
++                        self.openChatWhenReady(accountId: nil, peerId: EditedChatDemo.pavel, threadId: nil,
++                            activateInput: true, storyId: nil)
++                    }
+                     
+                     #if DEBUG
+                     if firstTime {
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -6049,6 +6049,9 @@
+         controllerInteraction.enableFullTranslucency = context.sharedContext.energyUsageSettings.fullTranslucency
+         
+         self.controllerInteraction = controllerInteraction
++        if self.chatLocation.peerId == EditedChatDemo.pavel {
++            controllerInteraction.setOriginal(EditedChatDemo.original, for: EditedChatDemo.messageId, edited: EditedChatDemo.edited)
++        }
+         controllerInteraction.feedMentionTapped = { [weak self] messageId in
+             self?.chatDisplayNode.historyNode.beginFeedVisitAction(.openLink(.inApp), messageId: messageId)
+         }
+@@ -6901,6 +6904,7 @@
+         
+         self.networkStateDisposable = (context.account.networkState |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+             if let strongSelf = self, case .standard(.default) = strongSelf.presentationInterfaceState.mode {
++                if strongSelf.chatLocation.peerId == EditedChatDemo.pavel { return }
+                 strongSelf.chatTitleView?.updateNetworkState(networkState: state, transition: .spring(duration: 0.4))
+             }
+         })
+@@ -7766,6 +7770,20 @@
+         // The chat's unread counters are on screen again: asked again if it was away.
+         self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
+         
++        if !self.didAppear && self.chatLocation.peerId == EditedChatDemo.pavel {
++            // Drive the real composer. Stop permanently at the first user edit.
++            let reply = EditedChatDemo.reply
++            for index in 1 ... reply.count {
++                Queue.mainQueue().after(0.65 + 0.065 * Double(index)) { [weak self] in
++                    guard let self, self.view.window != nil,
++                          self.presentationInterfaceState.interfaceState.effectiveInputState.content.plainText == String(reply.prefix(index - 1)) else { return }
++                    self.updateTextInputState(ChatTextInputState(inputText: NSAttributedString(string: String(reply.prefix(index)))))
++                    if index == reply.count {
++                        print("TGEdited: draft ready")
++                    }
++                }
++            }
++        }
+         self.didAppear = true
+         
+         if self.companionEventsDisposable == nil {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Privacy/BlockedPeers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Privacy/BlockedPeers.swift
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Privacy/BlockedPeers.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Privacy/BlockedPeers.swift
+@@ -5,6 +5,16 @@
+ import MtProtoKit
+ 
+ func _internal_requestUpdatePeerIsBlocked(account: Account, peerId: PeerId, isBlocked: Bool, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
++    #if targetEnvironment(simulator)
++    if account.testingEnvironment && account.peerId.id._internalGetInt64Value() == 910000001 &&
++        peerId.id._internalGetInt64Value() == 910000002 && Bundle.main.bundleIdentifier == "org.lowkgenuine.TGEdited" {
++        return account.postbox.transaction { transaction -> Void in
++            transaction.updatePeerCachedData(peerIds: [peerId]) { _, current in
++                return ((current as? CachedUserData) ?? CachedUserData()).withUpdatedIsBlocked(isBlocked)
++            }
++        }
++    }
++    #endif
+     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
+         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer, sourceMessageId: sourceMessageId, transaction: transaction) {
+             let signal: Signal<Api.Bool, MTRpcError>

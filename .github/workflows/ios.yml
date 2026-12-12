@@ -30,10 +30,35 @@ jobs:
           ref: ${{ steps.pin.outputs.ref }}
           path: upstream
           persist-credentials: false
-      - name: Fetch pinned submodules in parallel
+      - name: Apply feature and isolated demo
         working-directory: upstream
-        run: git submodule update --init --recursive --depth=1 --jobs=8
-      - uses: actions/cache/restore@v4
+        run: |
+          git apply ../feature/show-original.patch ../demo/pavel.patch
+          git diff --name-only -z -- '*.swift' | xargs -0 xcrun swiftc -frontend -parse
+      - uses: actions/cache@v5
+        id: modules
+        with:
+          key: modules-v1-${{ steps.pin.outputs.ref }}
+          path: |
+            upstream/build-system/bazel-rules/rules_apple
+            upstream/build-system/bazel-rules/rules_swift
+            upstream/build-system/bazel-rules/apple_support
+            upstream/submodules/TgVoipWebrtc/tgcalls
+            upstream/third-party/libvpx/libvpx
+            upstream/third-party/webrtc/webrtc
+            upstream/build-system/bazel-rules/rules_xcodeproj
+            upstream/third-party/dav1d/dav1d
+            upstream/third-party/td/td
+            upstream/third-party/wallet-engine/wallet-engine
+            upstream/submodules/tlottie/tlottie
+            upstream/third-party/mtproto-engine
+            upstream/third-party/tinyasr/tinyasr
+            upstream/third-party/tinylid/tinylid
+      - name: Fetch only the pinned submodule revisions
+        if: steps.modules.outputs.cache-hit != 'true'
+        working-directory: upstream
+        run: python3 ../ci/modules.py
+      - uses: actions/cache/restore@v5
         id: cache
         with:
           path: |
@@ -45,7 +70,28 @@ jobs:
             ios-v1-${{ steps.pin.outputs.toolchain }}-
       - name: Build Telegram for arm64 Simulator
         run: bash ci/build.sh
-      - uses: actions/cache/save@v4
+      - name: Archive simulator app
+        run: |
+          mkdir -p output
+          ditto -x -k upstream/bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/package"
+          app=$(find "$RUNNER_TEMP/package" -type d -name '*.app' | head -1)
+          test -d "$app"
+          ditto -c -k --keepParent "$app" output/TGEdited-Simulator.zip
+          echo "APP_PATH=$app" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: TGEdited-Simulator
+          path: output/TGEdited-Simulator.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Launch Pavel chat and verify unsent draft
+        run: bash ci/smoke.sh
+      - uses: actions/upload-artifact@v5
+        if: always() && env.APP_PATH != ''
+        with:
+          name: Simulator-evidence
+          path: evidence/
+      - uses: actions/cache/save@v5
         if: always() && !cancelled() && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
