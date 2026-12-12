@@ -1,0 +1,45 @@
+"""Validate only the touched Telegram sources. No iOS SDK or submodules needed."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+rev = (root / "telegram.rev").read_text().strip()
+patches = [root / "feature/show-original.patch", root / "demo/pavel.patch"]
+files = [line[6:] for patch in patches for line in patch.read_text().splitlines() if line.startswith("+++ b/")]
+
+with tempfile.TemporaryDirectory() as work:
+    def run(*args):
+        subprocess.run(args, cwd=work, check=True)
+
+    def download(name):
+        dst = Path(work) / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        run("curl", "--retry", "3", "-fsSL", f"https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/{rev}/{name}", "-o", dst)
+
+    run("git", "init", "-q")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(download, files))
+    for patch in patches:
+        run("git", "apply", "--whitespace=error", str(patch))
+    for name in files:
+        run("swiftc", "-frontend", "-parse", name)
+
+    def source(name):
+        return next((Path(work) / f).read_text() for f in files if f.endswith("/" + name + ".swift"))
+
+    menu = source("ChatInterfaceStateContextMenus")
+    # These are insertions at index zero. Check the actual rendered order.
+    start = menu.index("if isEdited {", menu.index("let showsBubblelessInfoRows"))
+    end = menu.index("if showsBubblelessInfoRows {", start)
+    section = menu[start:end]
+    assert section.index(".separator") < section.index('"Show Original"') < section.index("info: .edited")
+    assert section.count("at: 0)") == 3
+    assert "revealed: false" in section
+    assert "UIAccessibility.isReduceMotionEnabled" in source("ChatMessageTextBubbleContentNode")
+    assert "Pavel" not in patches[0].read_text()
+    assert "updateTextInputState" in patches[1].read_text()
+    assert "sendMessage(" not in patches[1].read_text()
+    assert "TGEdited" in source("BlockedPeers")
+    print("Both patches applied, six files parsed, menu order and fixture boundaries checked.")

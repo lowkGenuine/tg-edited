@@ -17,9 +17,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Verify pinned Telegram source
+      - name: Verify native patch against pinned Telegram files
         run: |
           set -euo pipefail
           ref=$(cat telegram.rev)
           [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/$ref/versions.json" | python3 -m json.tool
+          python3 tests/check.py
