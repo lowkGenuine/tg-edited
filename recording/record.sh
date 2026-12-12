@@ -22,4 +22,9 @@ for attempt in {1..8}; do
 done
 python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
 app=$(find "$RUNNER_TEMP/package" -type d -name '*.app' -prune | head -1)
+collect_diagnostics() {
+  xcrun simctl io "$device" screenshot evidence/failure.png || true
+  xcrun simctl spawn "$device" log show --last 3m --predicate 'process == "Telegram"' > evidence/simulator.log || true
+}
+trap collect_diagnostics ERR
 python3 recording/record.py --simulator "$device" --app "$app" --showtime showtime --output evidence

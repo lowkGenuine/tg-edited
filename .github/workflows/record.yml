@@ -1,5 +1,8 @@
 name: Pavel • Showtime 150%
 on:
+  push:
+    branches: [main]
+    paths: ['recording/replay.txt']
   workflow_run:
     workflows: ['iOS Simulator']
     types: [completed]
@@ -15,21 +18,32 @@ permissions:
   actions: read
 concurrency:
   group: record-pavel
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   artifact:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     outputs:
+      build: ${{ steps.inspect.outputs.build }}
       present: ${{ steps.inspect.outputs.present }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - id: inspect
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.build_run || github.event.workflow_run.id }}
         run: |
+          requested=$(head -1 recording/replay.txt)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then RUN="$requested"; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$RUN" == "$requested" ]]; then
+            echo "Recording already requested separately for this artifact"
+            exit 0
+          fi
           [[ "$RUN" =~ ^[0-9]+$ ]]
           present="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq 'any(.artifacts[]; .name == "TGEdited-Simulator" and (.expired | not))')"
+          echo "build=$RUN" >> "$GITHUB_OUTPUT"
           echo "present=$present" >> "$GITHUB_OUTPUT"
           if [[ "$present" != true ]]; then
             echo "::error::This build did not produce an available simulator app"
@@ -47,7 +61,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: TGEdited-Simulator
-          run-id: ${{ inputs.build_run || github.event.workflow_run.id }}
+          run-id: ${{ needs.artifact.outputs.build }}
           github-token: ${{ github.token }}
           path: download
       - uses: actions/checkout@v5
