@@ -69,7 +69,18 @@ jobs:
             ios-v1-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.ref }}-
             ios-v1-${{ steps.pin.outputs.toolchain }}-
       - name: Build Telegram for arm64 Simulator
-        run: bash ci/build.sh
+        id: compile
+        run: |
+          set -o pipefail
+          bash ci/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | awk '
+            /ERROR:|: error:|^FATAL:|^INFO: Build|^INFO: Elapsed|No space left/ { print substr($0,1,600); fflush(); next }
+            /^\[[0-9,]+ \/ [0-9,]+\]/ && ++n % 100 == 1 {print substr($0,1,220); fflush()}'
+      - uses: actions/upload-artifact@v5
+        if: always() && steps.compile.outcome == 'failure'
+        with:
+          name: Bazel-log
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
       - name: Archive simulator app
         run: |
           mkdir -p output

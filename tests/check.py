@@ -43,6 +43,8 @@ with tempfile.TemporaryDirectory() as work:
     assert "updateTextInputState" in patches[1].read_text()
     assert "sendMessage(" not in patches[1].read_text()
     assert "TGEdited" in source("BlockedPeers")
+    assert 'let isUITest = true' not in source("AppDelegate")
+    assert 'let rootPath = rootPathForBasePath(testDataPath.path)' in source("AppDelegate")
     print("Both patches applied, six files parsed, menu order and fixture boundaries checked.")
 
     interaction = source("ChatControllerInteraction")
