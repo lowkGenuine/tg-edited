@@ -75,10 +75,30 @@ class Demo:
         self.simctl("io", self.simulator, "screenshot", str(self.run / f"{name}.png"))
         self.checkpoints.append({"name": name, "time": time.monotonic() - self.start})
 
-    def scene(self):
-        self.simctl("launch", self.simulator, "org.lowkgenuine.TGEdited", "-AppleLanguages", "(en)", "-AppleLocale", "en_US")
+    def prepare(self):
+        # Warm the real chat and dismiss only the keyboard's first-launch tutorial, before recording.
+        bundle = "org.lowkgenuine.TGEdited"
+        self.simctl("launch", self.simulator, bundle, "--wait-for-pavel-draft",
+                    "-AppleLanguages", "(en)", "-AppleLocale", "en_US")
+        container = self.simctl("get_app_container", self.simulator, bundle, "data", capture=True).strip()
+        self.trigger = Path(container) / "tmp/pavel.start"
         self.locate("love your designs", timeout=120)
-        self.trim = max(0, time.monotonic() - self.start - 0.65)
+        time.sleep(1.0)
+        rows = self.read()
+        tutorial = any(re.search("sliding your finger|speed up your typing|compose a word", row["text"], re.I) for row in rows)
+        if tutorial:
+            x, y = self.locate("^continue$", lower=0.65)
+            command("axe", "tap", "-x", str(round(x)), "-y", str(round(y)), "--udid", self.simulator)
+            time.sleep(1.0)
+        self.locate("love your designs")
+        if any("sliding your finger" in row["text"].lower() for row in self.read()):
+            raise RuntimeError("The keyboard tutorial did not close")
+        self.checkpoint_before_recording = self.run / "00-ready.png"
+        self.simctl("io", self.simulator, "screenshot", str(self.checkpoint_before_recording))
+
+    def scene(self):
+        self.trim = 0.0
+        self.trigger.touch()
         self.locate("thank you so much", timeout=20)
         time.sleep(0.8)
         self.checkpoint("01-edited")
@@ -93,9 +113,10 @@ class Demo:
         self.locate("thank you so much")
         self.checkpoint("03-original")
         time.sleep(1.6)
-        self.touch("profile", self.locate(r"^pavel$", upper=0.25))
-        self.touch("more", self.locate(r"^more$"))
+        self.touch("profile", self.locate(r"^pavel\b", upper=0.25))
+        self.touch("more", self.locate(r"^more$", upper=0.7))
         self.touch("block", self.locate(r"^block( user| pavel)?$"))
+        time.sleep(0.35)
         confirm = self.locate(r"^block( pavel| user)?$", last=True)
         self.checkpoint("04-confirm")
         time.sleep(0.5)
@@ -110,6 +131,7 @@ class Demo:
     def record(self):
         self.simctl("install", self.simulator, str(self.app))
         self.simctl("status_bar", self.simulator, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged", "--batteryLevel", "100")
+        self.prepare()
         raw = self.run / "native-capture.mp4"
         log_path = self.run / "recorder.log"
         with log_path.open("w", encoding="utf-8") as log:
@@ -137,7 +159,15 @@ class Demo:
         events = {"coordinate_space": dict(zip(("width", "height"), self.bounds)), "events": self.events}
         (self.run / "actions.json").write_text(json.dumps(events, indent=2), encoding="utf-8")
 
+        if hasattr(self, "end"):
+            data = {"trim": self.trim, "end": self.end, "model": os.environ["PHONE_MODEL"]}
+            (self.run / "take.json").write_text(json.dumps(data, indent=2))
+
     def render(self):
+        session = json.loads((self.run / "take.json").read_text())
+        self.trim, self.end = session["trim"], session["end"]
+        self.events = json.loads((self.run / "actions.json").read_text())["events"]
+        os.environ["PHONE_MODEL"] = session["model"]
         profiles = self.showtime / "profiles"
         catalog_path = self.showtime / "assets/showtime/phones.json"
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -171,12 +201,15 @@ class Demo:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--simulator", required=True)
-    parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument("--simulator")
+    parser.add_argument("--render", action="store_true")
+    parser.add_argument("--app", type=Path, default=Path("."))
     parser.add_argument("--showtime", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     demo = Demo(args.simulator, args.app.resolve(), args.output.resolve(), args.showtime.resolve())
-    demo.record()
-    demo.render()
+    if args.render:
+        demo.render()
+    else:
+        demo.record()

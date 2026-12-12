@@ -53,7 +53,7 @@ jobs:
     needs: artifact
     if: needs.artifact.outputs.present == 'true'
     runs-on: xcode-27
-    timeout-minutes: 32
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,8 +73,21 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Record Telegram and compose Showtime with 150% camera move
+      - name: Prepare simulator and record native interactions
         run: bash recording/record.sh
+      - name: Save native source before processing
+        uses: actions/upload-artifact@v5
+        with:
+          name: Native-take
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            evidence/native-capture.mp4
+            evidence/actions.json
+            evidence/checkpoints.json
+            evidence/take.json
+      - name: Compose MP4 with Showtime and apply 150% focus move
+        run: python3 recording/record.py --render --showtime showtime --output evidence
       - uses: actions/upload-artifact@v5
         if: always()
         with:
