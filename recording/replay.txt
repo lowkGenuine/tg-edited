@@ -1,2 +1,2 @@
 49032999280
-# Take 1. Replay the compiled simulator artifact while Bazel saves its cache.
+# Take 2. Prefer the verified iOS 27.0 / iPhone 18 Pro pair, check actual CoreSimulator support.

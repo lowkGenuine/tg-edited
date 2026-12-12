@@ -2,6 +2,7 @@
 """Drive the Telegram edit menu and compose its simulator capture with Showtime."""
 
 import argparse
+import os
 import re
 from zoom import zoom
 import json
@@ -42,7 +43,7 @@ class Demo:
     def read(self):
         image = self.run / "latest.png"
         subprocess.run(["xcrun", "simctl", "io", self.simulator, "screenshot", str(image)],
-                       check=True, stderr=subprocess.DEVNULL)
+                       check=True, stderr=subprocess.PIPE)
         return json.loads(command(str(self.run.parent / "vision"), str(image), capture=True))
 
     def locate(self, pattern, last=False, timeout=20, lower=0, upper=1):
@@ -52,7 +53,11 @@ class Demo:
                 if lower <= row["y"] <= upper and re.search(pattern, row["text"], flags=re.I):
                     return row["x"] * self.bounds[0], row["y"] * self.bounds[1]
             return None
-        return wait_for(match, pattern, timeout)
+        try:
+            return wait_for(match, pattern, timeout)
+        except RuntimeError:
+            (self.run / "missing.json").write_text(json.dumps(self.read(), indent=2))
+            raise
 
     def touch(self, name, xy, hold=None):
         x, y = xy
@@ -136,7 +141,7 @@ class Demo:
         profiles = self.showtime / "profiles"
         catalog_path = self.showtime / "assets/showtime/phones.json"
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-        device = next(phone for phone in catalog["phones"] if phone["id"] == "iphone-18-pro-silver")
+        device = next(phone for phone in catalog["phones"] if phone["id"] == os.environ.get("PHONE_MODEL", "iphone-18-pro-silver"))
         config = json.loads((profiles / "telegram-product.json").read_text(encoding="utf-8"))
         for parent, key in [(config["background"], "source"), (config["tap"], "sequence")]:
             parent[key] = str((profiles / parent[key]).resolve())

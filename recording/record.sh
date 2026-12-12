@@ -2,10 +2,23 @@
 set -euo pipefail
 mkdir -p evidence
 ditto -x -k download/TGEdited-Simulator.zip "$RUNNER_TEMP/package"
-runtime=$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if r["identifier"].split(".")[-1].startswith("iOS-27-")),key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')
-device=$(xcrun simctl create "Pavel-$GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
+xcrun simctl list runtimes available
+xcrun simctl list devicetypes | grep -E 'iPhone (17|18) Pro'
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-xcrun simctl boot "$device"
+device=""
+for model in 18 17; do
+  for runtime in com.apple.CoreSimulator.SimRuntime.iOS-27-0 com.apple.CoreSimulator.SimRuntime.iOS-27-1; do
+    echo "Preparing iPhone $model Pro on $runtime"
+    if device=$(xcrun simctl create "Pavel-$GITHUB_RUN_ID-$model" "com.apple.CoreSimulator.SimDeviceType.iPhone-$model-Pro" "$runtime"); then
+      if xcrun simctl boot "$device"; then break 2; fi
+      device=""
+    fi
+  done
+done
+test -n "$device"
+export PHONE_MODEL="iphone-$model-pro-silver"
+echo "Screen frame: $PHONE_MODEL"
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 xcrun simctl bootstatus "$device" -b &
 boot=$!
 export HOMEBREW_NO_AUTO_UPDATE=1
@@ -16,8 +29,13 @@ xcrun swiftc -O recording/Read.swift -o vision
 wait "$boot"
 baguette heal --udid "$device"
 for attempt in {1..8}; do
-  if axe displays --udid "$device"; then break; fi
+  if python3 -c 'import subprocess,sys;subprocess.run(["axe","displays","--udid",sys.argv[1]],check=True,timeout=14)' "$device"; then break; fi
   if [ "$attempt" -eq 8 ]; then exit 1; fi
+  if [ "$attempt" -eq 4 ]; then
+    xcrun simctl shutdown "$device"
+    xcrun simctl bootstatus "$device" -b
+    baguette heal --udid "$device"
+  fi
   sleep 3
 done
 python3 showtime/scripts/showtime_doctor.py --record --axe "$(command -v axe)"
