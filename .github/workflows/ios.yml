@@ -103,7 +103,7 @@ jobs:
           name: Simulator-evidence
           path: evidence/
       - uses: actions/cache/save@v5
-        if: always() && !cancelled() && steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        if: always() && !cancelled() && steps.cache.outcome == 'success' && steps.cache.outputs.cache-matched-key == ''
         with:
           path: |
             ~/tg-cache

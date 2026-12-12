@@ -58,7 +58,7 @@ diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/Telegr
 +                    peerId: me, state: nil, invalidatedChannels: []))
 +                transaction.updatePeersInternal([user(me, "Me"), user(pavel, "Pavel")]) { _, updated in updated }
 +                transaction.replaceContactPeerIds([pavel])
-+                transaction.updatePeerCachedData(peerIds: [pavel]) { _, _ in CachedUserData() }
++                transaction.updatePeerCachedData(peerIds: [pavel]) { _, _ in CachedUserData().withUpdatedBusinessIntro(nil) }
 +                let now = Int32(Date().timeIntervalSince1970)
 +                let incoming = StoreMessage(id: messageId, customStableId: nil, globallyUniqueId: nil,
 +                    groupingKey: nil, threadId: nil, timestamp: now - 120, flags: [.Incoming, .CountedAsIncoming],
@@ -161,22 +161,41 @@ diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/Tel
                  strongSelf.chatTitleView?.updateNetworkState(networkState: state, transition: .spring(duration: 0.4))
              }
          })
-@@ -7766,6 +7770,20 @@
+@@ -7766,6 +7770,39 @@
          // The chat's unread counters are on screen again: asked again if it was away.
          self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
          
 +        if !self.didAppear && self.chatLocation.peerId == EditedChatDemo.pavel {
-+            // Drive the real composer. Stop permanently at the first user edit.
-+            let reply = EditedChatDemo.reply
-+            for index in 1 ... reply.count {
-+                Queue.mainQueue().after(0.65 + 0.065 * Double(index)) { [weak self] in
-+                    guard let self, self.view.window != nil,
-+                          self.presentationInterfaceState.interfaceState.effectiveInputState.content.plainText == String(reply.prefix(index - 1)) else { return }
-+                    self.updateTextInputState(ChatTextInputState(inputText: NSAttributedString(string: String(reply.prefix(index)))))
-+                    if index == reply.count {
-+                        NSLog("TGEdited: draft ready")
++            // Start the local draft only when the recorder has a clean screen.
++            func typeReply(_ controller: ChatControllerImpl) {
++                let reply = EditedChatDemo.reply
++                for index in 1 ... reply.count {
++                    Queue.mainQueue().after(0.65 + 0.065 * Double(index)) { [weak controller] in
++                        guard let controller, controller.view.window != nil,
++                              controller.presentationInterfaceState.interfaceState.effectiveInputState.content.plainText == String(reply.prefix(index - 1)) else { return }
++                        controller.updateTextInputState(ChatTextInputState(inputText: NSAttributedString(string: String(reply.prefix(index)))))
++                        if index == reply.count {
++                            NSLog("TGEdited: draft ready")
++                        }
 +                    }
 +                }
++            }
++            if CommandLine.arguments.contains("--wait-for-pavel-draft") {
++                let trigger = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pavel.start")
++                let deadline = Date().addingTimeInterval(180)
++                _ = Foundation.Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
++                    guard let self, Date() < deadline else {
++                        timer.invalidate()
++                        return
++                    }
++                    if FileManager.default.fileExists(atPath: trigger.path) {
++                        timer.invalidate()
++                        try? FileManager.default.removeItem(at: trigger)
++                        typeReply(self)
++                    }
++                }
++            } else {
++                typeReply(self)
 +            }
 +        }
          self.didAppear = true

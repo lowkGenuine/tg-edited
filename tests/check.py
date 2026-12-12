@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as work:
     assert "UIAccessibility.isReduceMotionEnabled" in source("ChatMessageTextBubbleContentNode")
     assert "Pavel" not in patches[0].read_text()
     assert "updateTextInputState" in patches[1].read_text()
+    assert ".withUpdatedBusinessIntro(nil)" in source("AppDelegate")
     assert "sendMessage(" not in patches[1].read_text()
     assert "TGEdited" in source("BlockedPeers")
     assert 'let isUITest = true' not in source("AppDelegate")
