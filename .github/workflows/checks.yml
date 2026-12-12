@@ -22,4 +22,7 @@ jobs:
           set -euo pipefail
           ref=$(cat telegram.rev)
           [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          python3 -m py_compile ci/modules.py recording/*.py
+          bash -n recording/record.sh
+          swiftc -frontend -parse recording/Read.swift
           python3 tests/check.py

@@ -45,7 +45,7 @@ class Demo:
                        check=True, stderr=subprocess.DEVNULL)
         return json.loads(command(str(self.run.parent / "vision"), str(image), capture=True))
 
-    def locate(self, pattern, last=False, timeout=12, lower=0, upper=1):
+    def locate(self, pattern, last=False, timeout=20, lower=0, upper=1):
         def match():
             rows = sorted(self.read(), key=lambda row: row["y"])
             for row in (reversed(rows) if last else rows):
@@ -72,7 +72,7 @@ class Demo:
 
     def scene(self):
         self.simctl("launch", self.simulator, "org.lowkgenuine.TGEdited", "-AppleLanguages", "(en)", "-AppleLocale", "en_US")
-        self.locate("love your designs", timeout=60)
+        self.locate("love your designs", timeout=120)
         self.trim = max(0, time.monotonic() - self.start - 0.65)
         self.locate("thank you so much", timeout=20)
         time.sleep(0.8)

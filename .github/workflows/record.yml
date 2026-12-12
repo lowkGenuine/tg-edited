@@ -17,8 +17,27 @@ concurrency:
   group: record-pavel
   cancel-in-progress: true
 jobs:
+  artifact:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.inspect.outputs.present }}
+    steps:
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run || github.event.workflow_run.id }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          present="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq 'any(.artifacts[]; .name == "TGEdited-Simulator" and (.expired | not))')"
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          if [[ "$present" != true ]]; then
+            echo "::error::This build did not produce an available simulator app"
+            exit 1
+          fi
   record:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    needs: artifact
+    if: needs.artifact.outputs.present == 'true'
     runs-on: xcode-27
     timeout-minutes: 32
     steps:
