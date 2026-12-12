@@ -1,4 +1,4 @@
-name: Pavel interaction recording
+name: Pavel • Showtime 150%
 on:
   workflow_run:
     workflows: ['iOS Simulator']
@@ -20,7 +20,7 @@ jobs:
   record:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: xcode-27
-    timeout-minutes: 18
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v5
         with:
@@ -31,12 +31,29 @@ jobs:
           run-id: ${{ inputs.build_run || github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: download
-      - name: Record native interactions on the built app
+      - uses: actions/checkout@v5
+        with:
+          repository: mishanaer/showtime
+          ref: 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
+          path: showtime
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Record Telegram and compose Showtime with 150% camera move
         run: bash recording/record.sh
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: Pavel-interaction
-          path: evidence/
+          name: Pavel-sources
+          path: |
+            evidence/
+            !evidence/Show-Original.mp4
           if-no-files-found: warn
           compression-level: 0
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Show-Original
+          path: evidence/Show-Original.mp4
+          compression-level: 0
+          if-no-files-found: error
