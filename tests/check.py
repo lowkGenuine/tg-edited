@@ -39,6 +39,9 @@ with tempfile.TemporaryDirectory() as work:
     assert section.count("at: 0)") == 3
     assert "revealed: false" in section
     assert "UIAccessibility.isReduceMotionEnabled" in source("ChatMessageTextBubbleContentNode")
+    bubble = source("ChatMessageTextBubbleContentNode")
+    assert "initialOffsetY: -6.0" in bubble and "cancelOriginalReveal()" in bubble
+    assert "initialOffsetY: 6.0" in source("InteractiveTextComponent")
     assert "Pavel" not in patches[0].read_text()
     assert "updateTextInputState" in patches[1].read_text()
     assert ".withUpdatedBusinessIntro(nil)" in source("AppDelegate")
@@ -46,7 +49,7 @@ with tempfile.TemporaryDirectory() as work:
     assert "TGEdited" in source("BlockedPeers")
     assert 'let isUITest = true' not in source("AppDelegate")
     assert 'let rootPath = rootPathForBasePath(testDataPath.path)' in source("AppDelegate")
-    print("Both patches applied, six files parsed, menu order and fixture boundaries checked.")
+    print(f"Both patches applied, {len(files)} files parsed, menu order and fixture boundaries checked.")
 
     interaction = source("ChatControllerInteraction")
     state = interaction[interaction.index("    private struct Original {"):interaction.index("    public var summarizedMessageIds:")]

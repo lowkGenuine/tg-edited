@@ -22,7 +22,7 @@ git apply /path/to/tg-edited/feature/show-original.patch
 
 Supply an available plain-text revision with `controllerInteraction.setOriginal(text, for: messageId, edited: currentText)`. Pass `nil` to remove it. Only a single eligible edited text message with a matching current version gets the action. The prior version is scoped to the chat controller. Revealing it requests a native relayout and leaves the stored message untouched. A real integration needs its own authorized revision source and retention policy.
 
-The old text stays in place while a vertical mask clears each line from the top. The replacement drops in cyan, passes through blue and settles in the current text color. Delayed glyph masks form a short trail. Each line clips its own glow inside the text viewport. The second line starts 430 ms after the first in the two-line demo. Reduce Motion skips the effect.
+Show Original uses Telegram’s built-in character reveal in InteractiveTextComponent. The old text fades out over 190 ms. Each new character settles from 6 pt above its baseline and comes into focus over 220 ms in the current text color. The chat keeps the final layout throughout. Offscreen messages, Reduce Motion and originals longer than 120 UTF-16 units skip playback. Normal draft animations keep their stock direction.
 
 Keep [demo/pavel.patch](demo/pavel.patch) separate. It seeds the conversation, enters the draft and handles block state on the simulator only.
 
