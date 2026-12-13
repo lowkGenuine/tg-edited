@@ -1,0 +1,46 @@
+name: Pavel MP4
+on:
+  push:
+    branches: [video/pavel-mp4]
+    paths: ['recording/native.py', '.github/workflows/native.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: TGEdited-Simulator
+          run-id: 49037885954
+          github-token: ${{ github.token }}
+          path: download
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Record on iPhone simulator
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          (brew install cameroncooke/axe/axe tesseract && python3 -m pip install Pillow) &
+          setup=$!
+          mkdir -p evidence
+          ditto -x -k download/TGEdited-Simulator.zip "$RUNNER_TEMP/package"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          device=$(xcrun simctl create "Pavel-$GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0)
+          xcrun simctl bootstatus "$device" -b
+          wait "$setup"
+          app=$(find "$RUNNER_TEMP/package" -type d -name '*.app' -prune | head -1)
+          export PHONE_MODEL=iphone-18-pro-silver
+          python3 -u recording/native.py "$device" "$app"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: Pavel-MP4
+          path: evidence/
+          compression-level: 0
+          if-no-files-found: warn
