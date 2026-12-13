@@ -5,8 +5,8 @@ An unofficial, simulator-only experiment built from [Telegram iOS at 4334a025](h
 ## Try it
 
 1. Download **TGEdited-Simulator** from a successful [iOS Simulator build](https://github.com/lowkGenuine/tg-edited/actions/workflows/ios.yml). Extract the archive and drag the enclosed app onto an Apple Silicon iPhone Simulator.
-2. Open the app. Pavel's edited message appears and “Aww thank you so much!” is typed into the composer. Leave the draft unsent.
-3. Hold the message. **Show Original** sits directly below **Edited**, above the separator. Tap it to reveal the previous text.
+2. Open the app. Pavel's edited message appears and “Aw, thanks!” is typed into the composer. Leave the draft unsent.
+3. Hold the message. **Show Original** is the first action below the separator, above **Reply**. Tap it to reveal the previous text.
 4. Tap Pavel, open **More** and choose **Block**. Confirm and return to the chat. The input area should offer **Unblock**. Relaunch the app to reset the demo.
 
 The demo uses a disposable local account and a loopback proxy. It contains a single synthetic edit and handles blocking locally. It cannot retrieve edit histories from Telegram. There is no sign-in, device signing or production account involved.
@@ -22,7 +22,7 @@ git apply /path/to/tg-edited/feature/show-original.patch
 
 Supply an available plain-text revision with `controllerInteraction.setOriginal(text, for: messageId, edited: currentText)`. Pass `nil` to remove it. Only a single eligible edited text message with a matching current version gets the action. The prior version is scoped to the chat controller. Revealing it requests a native relayout and leaves the stored message untouched. A real integration needs its own authorized revision source and retention policy.
 
-The transition adapts [Number pop-in](https://transitions.dev/transitions/number-pop-in/) to lines rendered by Telegram. The old lines rise out over 155 ms. The replacements begin 50 ms later, staggered by 40 ms, then settle over 600 ms. Reduce Motion skips the animated strips.
+The transition adapts [Number pop-in](https://transitions.dev/transitions/number-pop-in/) to lines rendered by Telegram. The old lines rise out over 380 ms. Their replacements start at 290 ms, staggered by 140 ms, and ease into place over 1.05 seconds. The two-line demo takes 1.48 seconds. Reduce Motion skips the animated strips.
 
 Keep [demo/pavel.patch](demo/pavel.patch) separate. It seeds the conversation, enters the draft and handles block state on the simulator only.
 
@@ -32,8 +32,27 @@ Keep [demo/pavel.patch](demo/pavel.patch) separate. It seeds the conversation, e
 | --- | --- |
 | [Patch checks](https://github.com/lowkGenuine/tg-edited/actions/workflows/checks.yml) | Downloads only touched files and SwiftSignalKit's Atomic, parses Swift, verifies insertion order and exercises the reveal state. |
 | [iOS Simulator](https://github.com/lowkGenuine/tg-edited/actions/workflows/ios.yml) | Builds the arm64 debug target with Xcode 27 and Bazel, skips extensions and provisioning, caches source dependencies and build results, then launches the app. |
-| [Pavel • Showtime 150%](https://github.com/lowkGenuine/tg-edited/actions/workflows/record.yml) | Runs after a successful simulator workflow. For a new take, run it manually with the existing numeric build run ID. Changes to recording code and documentation do not rebuild Telegram. |
+| [Pavel MP4](https://github.com/lowkGenuine/tg-edited/actions/runs/49082783506) | Runs a UI test on an iPhone 18 Pro using [this simulator build](https://github.com/lowkGenuine/tg-edited/actions/runs/49081338181). Records a native MP4, tap positions, each draft prefix and the key screens. |
 
-The recorder uses real AXe inputs and reads visible text using Vision. [Showtime](https://github.com/mishanaer/showtime/tree/0fde55cfbe3388f92a5863e7d0392ac53a34d9ef) supplies the iPhone 18 Pro Silver frame, background and touch indicators, following [tg-grouping](https://github.com/lowkGenuine/tg-grouping). The camera moves from the full phone to 150% on the long press and stays there through the reveal. It pulls back before the profile opens. Export is 1920 × 1920 at 60 fps.
+### Reproduce the two edits
 
-The **Show-Original** artifact contains the MP4. **Pavel-sources** includes the native capture, full-phone render, gesture journal, checkpoints and technical reports. Check the recording for a visible unsent draft, the menu order, text and bubble moving together, and a legible original before the block.
+Extract the **Pavel-MP4** artifact into `take/`. Keep its PNG files, `actions.json` and the uncut video together. The original recording includes time spent waiting for XCTest and saving frames.
+
+```sh
+git clone https://github.com/mishanaer/showtime.git showtime
+git -C showtime checkout 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
+python3 -m pip install -r showtime/requirements.txt
+python3 recording/focus.py take
+for movie in exports/*.mp4; do
+  python3 showtime/scripts/render_quality.py "$movie" --report "${movie%.mp4}.json"
+done
+```
+
+Install FFmpeg with libx264 and ffprobe before rendering. Run from the repository root. The edit uses the 402 × 874 pt English fixture at 3×. For a different device, theme or script, check the layer bounds and update the cues.
+
+- **Show-Original.mp4** ends after revealing the previous message.
+- **Show-Original-Story.mp4** continues through blocking Pavel and returning to the conversation.
+
+The editor composites Telegram's own rendered states at 60 fps. It places each recorded draft prefix on the timeline and samples the menu lift, line motion and navigation between native checkpoints. The keyboard prediction bar stays neutral. The edited movies illustrate the interaction and do not measure app performance. See `native-capture.mp4` in the artifact for unmodified simulator timing.
+
+The renderer imports the pinned Showtime compositor and gesture timing helpers. It uses the silver iPhone 18 Pro frame, Pastel background and original tap sequence. Camera movement and touch emphasis are applied at device resolution before a single downsample to 1920 × 1920.
