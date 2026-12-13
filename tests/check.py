@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as work:
     start = menu.index("if isEdited {", menu.index("let showsBubblelessInfoRows"))
     end = menu.index("if showsBubblelessInfoRows {", start)
     section = menu[start:end]
-    assert section.index(".separator") < section.index('"Show Original"') < section.index("info: .edited")
+    assert section.index('"Show Original"') < section.index(".separator") < section.index("info: .edited")
     assert section.count("at: 0)") == 3
     assert "revealed: false" in section
     assert "UIAccessibility.isReduceMotionEnabled" in source("ChatMessageTextBubbleContentNode")

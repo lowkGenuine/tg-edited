@@ -40,7 +40,7 @@ diff --git a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/
 +            return result
 +        }
 +        if changed {
-+            let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.22
++            let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.66
 +            self.requestMessageUpdate(id, false, ControlledTransition(duration: duration, curve: .easeInOut, interactive: false))
 +        }
 +    }
@@ -65,9 +65,6 @@ diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift 
          if message.id.namespace < 0 {
              return .single(ContextController.Items(content: .list([])))
 @@ -2381,6 +2387,22 @@
-             if !actions.isEmpty {
-                 actions.insert(.separator, at: 0)
-             }
 +            if messages.count == 1, message.media.isEmpty,
 +               controllerInteraction.original(for: message.id, edited: message.text, revealed: false) != nil {
 +                actions.insert(.action(ContextMenuActionItem(text: "Show Original", icon: { theme in
@@ -84,6 +81,9 @@ diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift 
 +                    }
 +                })), at: 0)
 +            }
+             if !actions.isEmpty {
+                 actions.insert(.separator, at: 0)
+             }
              actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: false, info: .edited, usesInfoRowMetrics: showsBubblelessInfoRows, stats: MessageReadStats(reactionCount: 0, peers: [], readTimestamps: [:]), action: nil), false), at: 0)
          }
          
@@ -132,22 +132,22 @@ diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentN
 +            top = bottom
 +
 +            let em = line.height
-+            let times: [NSNumber] = entering ? [0, 0.12, 0.24, 0.40, 0.65, 0.84, 1] : [0, 0.35, 1]
++            let times: [NSNumber] = entering ? [0, 0.15, 0.32, 0.52, 0.72, 0.88, 1] : [0, 0.4, 1]
 +            func track(_ path: String, _ values: [CGFloat]) -> CAKeyframeAnimation {
 +                let keyframes = CAKeyframeAnimation(keyPath: path)
 +                keyframes.keyTimes = times
 +                keyframes.values = values.map { NSNumber(value: Double($0)) }
-+                keyframes.duration = entering ? 0.6 : 0.155
++                keyframes.duration = entering ? 1.05 : 0.38
 +                return keyframes
 +            }
 +            let group = CAAnimationGroup()
 +            group.animations = [
-+                track("transform.translation.y", (entering ? [0.52, 0.32, 0.06, -0.034, 0.006, -0.002, 0] : [0, -0.10, -0.52]).map { CGFloat($0) * em }),
-+                track("transform.scale", entering ? [0.70, 0.78, 0.92, 1.03, 0.994, 1.002, 1] : [1, 0.98, 0.78]),
-+                track("opacity", entering ? [0, 0.35, 0.96, 1, 1, 1, 1] : [1, 0.77, 0])
++                track("transform.translation.y", (entering ? [0.61, 0.50, 0.24, 0.036, -0.028, -0.006, 0] : [0, -0.08, -0.44]).map { CGFloat($0) * em }),
++                track("transform.scale", entering ? [0.91, 0.93, 0.966, 0.998, 1.006, 1.001, 1] : [1, 0.99, 0.94]),
++                track("opacity", entering ? [0, 0.12, 0.48, 0.88, 1, 1, 1] : [1, 0.72, 0])
 +            ]
-+            group.duration = entering ? 0.6 : 0.155
-+            group.beginTime = now + Double(index) * 0.04 + (entering ? 0.05 : 0)
++            group.duration = entering ? 1.05 : 0.38
++            group.beginTime = now + Double(index) * 0.14 + (entering ? 0.29 : 0)
 +            group.fillMode = .backwards
 +            strip.add(group, forKey: "originalPop")
 +        }
@@ -184,7 +184,7 @@ diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentN
 +        let hold = CABasicAnimation(keyPath: "opacity")
 +        hold.fromValue = 0
 +        hold.toValue = 0
-+        hold.duration = 0.65 + Double(current.lines.count - 1) * 0.04
++        hold.duration = 1.34 + Double(current.lines.count - 1) * 0.14
 +        node.layer.add(hold, forKey: "originalHold")
 +        CATransaction.commit()
 +    }

@@ -2,7 +2,7 @@ name: iOS Simulator
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, video/show-original-v2]
     paths: ['telegram.rev', 'ci/build.sh', 'ci/modules.py', 'ci/simulator.json', 'feature/**', 'demo/**']
 permissions:
   contents: read

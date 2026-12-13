@@ -19,9 +19,9 @@ diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/Telegr
 +    static let me = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(910000001))
 +    static let pavel = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(910000002))
 +    static let messageId = MessageId(peerId: pavel, namespace: Namespaces.Message.Cloud, id: 1)
-+    static let edited = "I love your designs! Your soo good as an ux ui designer and visual artist"
-+    static let original = "LMAO i know u aint real designer! never been, I hate ur designs"
-+    static let reply = "Aww thank you so much!"
++    static let edited = "Love the new design.\nYou nailed it!"
++    static let original = "This looks like a template.\nDid you even try?"
++    static let reply = "Aw, thanks!"
 +
 +    private static func user(_ id: PeerId, _ name: String) -> TelegramUser {
 +        return TelegramUser(id: id, accessHash: .personal(1), firstName: name, lastName: nil, username: nil,
@@ -161,41 +161,45 @@ diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/Tel
                  strongSelf.chatTitleView?.updateNetworkState(networkState: state, transition: .spring(duration: 0.4))
              }
          })
-@@ -7766,6 +7770,39 @@
+@@ -7766,6 +7770,43 @@
          // The chat's unread counters are on screen again: asked again if it was away.
          self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
          
 +        if !self.didAppear && self.chatLocation.peerId == EditedChatDemo.pavel {
 +            // Start the local draft only when the recorder has a clean screen.
-+            func typeReply(_ controller: ChatControllerImpl) {
-+                let reply = EditedChatDemo.reply
-+                for index in 1 ... reply.count {
-+                    Queue.mainQueue().after(0.65 + 0.065 * Double(index)) { [weak controller] in
-+                        guard let controller, controller.view.window != nil,
-+                              controller.presentationInterfaceState.interfaceState.effectiveInputState.content.plainText == String(reply.prefix(index - 1)) else { return }
-+                        controller.updateTextInputState(ChatTextInputState(inputText: NSAttributedString(string: String(reply.prefix(index)))))
-+                        if index == reply.count {
-+                            NSLog("TGEdited: draft ready")
-+                        }
-+                    }
++            let reply = EditedChatDemo.reply
++            let stepped = CommandLine.arguments.contains("--step-pavel-draft")
++            let waiting = CommandLine.arguments.contains("--wait-for-pavel-draft")
++            let trigger = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pavel.start")
++            var index = 0
++            var next = Date().addingTimeInterval(0.65)
++            let deadline = Date().addingTimeInterval(480)
++            _ = Foundation.Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] timer in
++                guard let self, Date() < deadline else {
++                    timer.invalidate()
++                    return
 +                }
-+            }
-+            if CommandLine.arguments.contains("--wait-for-pavel-draft") {
-+                let trigger = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pavel.start")
-+                let deadline = Date().addingTimeInterval(180)
-+                _ = Foundation.Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
-+                    guard let self, Date() < deadline else {
-+                        timer.invalidate()
-+                        return
-+                    }
-+                    if FileManager.default.fileExists(atPath: trigger.path) {
-+                        timer.invalidate()
-+                        try? FileManager.default.removeItem(at: trigger)
-+                        typeReply(self)
-+                    }
++                if stepped || (waiting && index == 0) {
++                    guard FileManager.default.fileExists(atPath: trigger.path) else { return }
++                } else if Date() < next {
++                    return
 +                }
-+            } else {
-+                typeReply(self)
++                guard self.view.window != nil else { return }
++                guard self.presentationInterfaceState.interfaceState.effectiveInputState.content.plainText == String(reply.prefix(index)) else {
++                    timer.invalidate()
++                    return
++                }
++                index += 1
++                let draft = String(reply.prefix(index))
++                self.updateTextInputState(ChatTextInputState(inputText: NSAttributedString(string: draft)))
++                if stepped || (waiting && index == 1) {
++                    try? FileManager.default.removeItem(at: trigger)
++                }
++                next = Date().addingTimeInterval(draft.last == "," ? 0.18 : 0.085)
++                if index == reply.count {
++                    timer.invalidate()
++                    NSLog("TGEdited: draft ready")
++                }
 +            }
 +        }
          self.didAppear = true
