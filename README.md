@@ -42,6 +42,7 @@ Extract the **Pavel-MP4** artifact into `take/`. Keep its PNG files, `actions.js
 git clone https://github.com/mishanaer/showtime.git showtime
 git -C showtime checkout 0fde55cfbe3388f92a5863e7d0392ac53a34d9ef
 python3 -m pip install -r showtime/requirements.txt
+python3 tests/render.py
 python3 recording/focus.py take
 for movie in exports/*.mp4; do
   python3 showtime/scripts/render_quality.py "$movie" --report "${movie%.mp4}.json"
@@ -53,6 +54,8 @@ Install FFmpeg with libx264 and ffprobe before rendering. Run from the repositor
 - **Show-Original.mp4** ends after revealing the previous message.
 - **Show-Original-Story.mp4** continues through blocking Pavel and returning to the conversation.
 
-The editor composites Telegram's own rendered states at 60 fps. It places each recorded draft prefix on the timeline and samples the menu lift, line motion and navigation between native checkpoints. The keyboard prediction bar stays neutral. The edited movies illustrate the interaction and do not measure app performance. See `native-capture.mp4` in the artifact for unmodified simulator timing.
+The editor composites Telegram's rendered states at 60 fps. It places each recorded draft prefix on the timeline and samples the menu lift, line motion and navigation between native checkpoints. The movies illustrate the interaction. See `native-capture.mp4` in the artifact for unmodified simulator timing.
 
-The renderer imports the pinned Showtime compositor and gesture timing helpers. It uses the silver iPhone 18 Pro frame, Pastel background and original tap sequence. Camera movement and touch emphasis are applied at device resolution before a single downsample to 1920 × 1920.
+The visual reference is [Reply Without Scrolling by riveaux](https://github.com/riveauxmia/telegram-reply-without-scrolling). The phone holds still while the entire message enlarges for the reveal. The native text masks and their trails move and scale with the bubble. No footage from the reference is included.
+
+The video edit uses the pinned Showtime compositor, a black iPhone 18 Pro, a rose-to-blue mesh and the Showtime tap sequence. The shortened chat omits the keyboard and tutorial, repositions the composer and trims the menus. The wallpaper and glass are recolored in post. These presentation changes only apply to the MP4. The output is 1920 × 1920, H.264, 60 fps.

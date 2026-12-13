@@ -68,22 +68,17 @@ def bubble(img,box):
     m[15:-15,29:-14]=255
     m[33:-34,19:-4]=255
     m[:,49:-34]=255
-    m[-18:,30:-29]=255
+    m[-18:,46:-46]=255
+    # Remove the old wallpaper's green fringe at antialiased edges.
+    arr[m<255,:3]=255
+    arr[-20:,:49,:3]=255
+    arr[-20:,-49:,:3]=255
+    layer=Image.fromarray(arr)
     layer.putalpha(Image.fromarray(m.astype('uint8')))
     return layer
 
-def clean_wallpaper(im,wall,box):
-    x,y,r,b=box
-    area=(0,y-9,r+12,b+10)
-    p=wall.crop(area)
-    matte=Image.new('L',p.size)
-    ImageDraw.Draw(matte).rectangle((0,4,p.width-6,p.height-5),fill=255)
-    out=im.copy()
-    out.paste(p,area,matte.filter(ImageFilter.GaussianBlur(2)))
-    return out
-
 class Scene:
-    def __init__(self,src):
+    def __init__(self,src,mesh_background):
         self.src=src
         def get(name):
             im=Image.open(src/(name+'.png')).convert('RGB')
@@ -95,42 +90,108 @@ class Scene:
         self.final=get("08-chat")
         self.a=bounds(self.ed)
         self.b=bounds(self.orig)
-        self.c=bounds(self.menu)
-        print('Bubble locations',self.a,self.b,self.c,flush=True)
+
+        print('Bubble locations',self.a,self.b,flush=True)
         self.card=bubble(self.ed,self.a)
         self.nextcard=bubble(self.orig,self.b)
-        self.clean=clean_wallpaper(self.ed,self.final,self.a)
-        self.clean2=clean_wallpaper(self.orig,self.final,self.b)
         self.ready=get("00-ready")
         self.drafts=[self.ready]+[get(p.stem) for p in sorted(src.glob("draft-*.png"))]
-        self.steps=[.32,.42,.505,.635,.83,.904,.982,1.052,1.14,1.212,1.32]
+        self.steps=[.17,.251,.339,.451,.599,.678,.755,.834,.92,1.005,1.123]
         self.prepare_draft()
-        # From native context preview to the bottom of the rounded sheet.
-        y=self.c[3]+24
-        self.panel_xy=(36,y)
-        self.panel=self.menu.crop((36,y,756,2532)).convert('RGBA')
-        self.panel.putalpha(mask(self.panel.size,85))
-        self.sheet_bg=self.menu.copy()
-        # Separate the lifted bubble from the blurred wallpaper.
-        patch=self.menu.crop((0,self.c[1]-6,SIZE[0],self.c[1]-3)).resize((SIZE[0],self.c[3]-self.c[1]+6))
-        self.sheet_bg.paste(patch,(0,self.c[1]-3))
-        # Fill the area behind the opaque sheet only while the sheet moves.
-        cols=self.menu.crop((0,y-9,1206,y-7)).resize((1206,2535-y))
-        edge=self.menu.crop((772,y,777,2535)).resize(cols.size)
-        mat=Image.linear_gradient("L").resize(cols.size)
-        tmp=Image.composite(edge,cols,mat)
-        # Blend toward the clean right edge with a broad falloff. The sheet
-        # slides over this region and must not expose a rectangular seam.
-        self.sheet_bg.paste(tmp.crop((0,0,783,tmp.height)),(0,y))
-        lo=self.c[1]-120
-        self.sheet_bg.paste(self.sheet_bg.crop((0,lo,1206,2622)).filter(
-            ImageFilter.GaussianBlur(52)),(0,lo))
-        # Soft glass backdrop during pickup and release.
-        self.soft=self.clean.resize((201,437),L).filter(ImageFilter.GaussianBlur(4)).resize(SIZE,B)
+        self.stage_chat(mesh_background)
         self.profile=get("04-profile")
-        self.actions=get("05-actions")
+        raw_actions=get("05-actions")
+        # Use the bottom group of the native More sheet on the short screen.
+        self.actions=raw_actions.crop((477,1469,1158,2151)).convert("RGBA")
+        self.actions.putalpha(mask(self.actions.size,89))
         self.confirm=get("06-confirm")
         self.after=get("07-after")
+
+    def stage_chat(self,mesh_background):
+        # Regrade the original wallpaper, retaining the line art as a
+        # high-frequency luminance pass. No pixels from the reference movie.
+        self.wall=Image.new("RGB",SIZE)
+        palette=['#88b8f5','#7be8e6','#c7adff','#ff9ed7']
+        self.wall.paste(mesh_background(dict(canvas=dict(width=1206,height=1860),
+            background=dict(palette=palette)),Path('.')).convert("RGB"))
+        def array(im):
+            return np.asarray(im,dtype=np.float32)
+        wall=array(self.wall.crop((0,0,1206,1860)))
+        def pixels(a):
+            return Image.fromarray(np.uint8(np.clip(a,0,255)))
+        pattern=self.final.crop((0,0,1206,1860)).convert('L')
+        detail=array(pattern)-array(pattern.filter(ImageFilter.GaussianBlur(12)))
+        detail[:340]=0
+        detail[340:420]*=np.linspace(0,1,80)[:,None]
+        self.wall.paste(pixels(wall+detail[:,:,None]*.86))
+        # Recover neutral glyphs, reflections and shadows from translucent UI.
+        def glass(im,bg):
+            v=array(im)
+            g=v[:,:,1:]
+            c=np.clip((g[:,:,0:1]-g[:,:,1:])/44,0,1)
+            dark=np.clip(g[:,:,0:1]/175,0,1)
+            tint=np.clip((g[:,:,0:1]-192)/65,0,1)
+            body=(bg*(1-tint)+255*tint)*dark
+            return pixels(v*(1-c)+body*c)
+        header=(0,0,1206,355)
+        head=glass(self.ed.crop(header),wall[:355])
+        ramp=np.clip((355-np.arange(355))/28,0,1)
+        self.wall.paste(head,(0,0),Image.fromarray(np.uint8(255*ramp[:,None])).resize(head.size))
+        self.chat=self.wall.copy()
+        stamp=self.ed.crop((528,1189,678,1255))
+        a=np.clip((array(stamp)[:,:,0:1]-116)/136,0,1)
+        under=array(self.wall.crop((528,648,678,714)))
+        self.chat.paste(pixels(under*.72*(1-a)+255*a),(528,648),mask(stamp.size,33))
+        # Composite the two parts of the native input bar as independent glass.
+        self.fields=[glass(f,wall[1660:1768,180:910]) for f in self.fields]
+        def compose_bar(frame):
+            out=self.chat.copy()
+            for rect in ((22,1493,146,1616),(160,1493,1184,1616)):
+                x,y,r,b=rect
+                bg=wall[y+160:b+160,x:r]
+                obj=glass(frame.crop(rect),bg)
+                out.paste(obj,(x,y+160),mask(obj.size,61))
+            return out
+        self.ready=compose_bar(self.ready)
+        self.ed=compose_bar(self.ed)
+        self.ed.paste(self.fields[-1],(180,1660))
+        self.ed.paste((0,136,255),(176+self.pens[-1],1660,185+self.pens[-1],1768),self.cursor_alpha)
+        self.box=(180,1660,910,1768)
+        self.soft=self.ed.resize((201,437),L).filter(ImageFilter.GaussianBlur(4)).resize(SIZE,B)
+        self.soft=blend(self.soft,Image.new("RGB",SIZE,"#6e60be"),.115)
+        # Keep the header and the primary group through Delete. Hide the
+        # simulator's long-press tutorial and selection tools in the movie.
+        panel=self.menu.crop((36,1251,756,2081))
+        v=array(panel)
+        g=v[:,:,1:2]
+        bg=wall[666:1496,36:756]
+        panel=pixels((.41*bg+150)*np.clip(g/233,0,1)
+                     +np.maximum(v[:,:,0:1]-g,0)*np.array([.92,-.10,.06]))
+        self.panel=panel.convert("RGBA")
+        self.panel.putalpha(mask(panel.size,85))
+        self.panel_shadow=Image.new('L',(960,1070))
+        self.panel_shadow.paste(self.panel.getchannel('A'),(120,120))
+        self.panel_shadow=self.panel_shadow.filter(ImageFilter.GaussianBlur(43))
+        self.base=self.ed.copy()
+        self.draw_card(self.base,self.card)
+        self.orig=self.ed.copy()
+        self.draw_card(self.orig,self.nextcard)
+        self.final=self.wall.copy()
+        self.draw_card(self.final,self.nextcard)
+        self.final.paste(self.chat.crop((528,648,678,714)),(528,648))
+        pill=Image.open(self.src/'08-chat.png').convert('RGB').crop((466,2418,739,2534))
+        self.final.paste(glass(pill,wall[1660:1776,466:739]),(466,1660),mask(pill.size,58))
+
+    def draw_card(self,out,card,y=830,s=1,shadow=0):
+        x=15+shadow*26
+        if shadow>.001:
+            matte=Image.new("L",(card.width+160,card.height+160))
+            matte.paste(card.getchannel('A'),(80,80))
+            matte=matte.filter(ImageFilter.GaussianBlur(23))
+            shade=Image.new("RGBA",matte.size,(43,21,111,255))
+            shade.putalpha(matte)
+            place(out,shade,x-80,y-80+10*shadow,s,.28*shadow,(80/shade.width,.5))
+        place(out,card,x,y,s,anchor=(0,.5))
 
     def prepare_draft(self):
         # Obtain each glyph run from the actual composer. A screenshot may be
@@ -162,19 +223,9 @@ class Scene:
         if self.cursor is None: raise ValueError("No cursor in any captured state")
         col=np.asarray(self.cursor).astype(float)
         self.cursor_alpha=Image.fromarray(np.uint8(255*np.clip((col[:,:,2]-col[:,:,0]-19)/236,0,1)))
-        # Retain the neutral prediction bar for the edit. The sequence of
-        # first-launch corrections has no bearing on the message history.
-        bar=(0,1642,1206,1787)
-        for im in [self.ed,self.orig,self.clean,self.clean2]:
-            im.paste(self.ready.crop(bar),bar)
         print('Reconstructed insertion positions',self.pens)
         if min(np.diff(self.pens))<0:
             raise ValueError("Inconsistent typing sequence")
-        self.ready=self.typing(0)
-        self.ed=self.typing(1.65)
-        self.orig.paste(self.ed.crop(self.box),self.box)
-        self.clean.paste(self.ed.crop(self.box),self.box)
-        self.clean2.paste(self.ed.crop(self.box),self.box)
         self.drafts.clear()
 
     def typing(self,t):
@@ -183,33 +234,35 @@ class Scene:
         q=progress(t,self.steps[i-1],self.steps[i-1]+.050) if i else 1
         field=blend(self.fields[max(0,i-1)],self.fields[i],q)
         out.paste(field,self.box)
-        if i and t<.466:
-            v=progress(t,.32,.466)
-            box=(921,1485,1206,1630)
+        if i and t<.316:
+            v=progress(t,.17,.316)
+            box=(921,1645,1206,1790)
             out.paste(blend(self.ready.crop(box),self.ed.crop(box),v),box)
         x=mix(self.pens[max(0,i-1)],self.pens[i],q)
-        out.paste((0,136,255),(176+round(x),1500,185+round(x),1608),self.cursor_alpha)
+        out.paste((0,136,255),(176+round(x),1660,185+round(x),1768),self.cursor_alpha)
+        self.draw_card(out,self.card)
         return out
 
     def lift(self,t):
         opening=t<3.93
-        q=progress(t,2.035,2.575) if opening else 1-progress(t,3.93,4.405)
-        enter=progress(t,2.085,2.54) if opening else 1-progress(t,3.93,4.28)
-        if q>=1: return self.menu
-        if q<=0 and t<1.78: return self.ed
-        if q<=0 and not opening: return self.ed
-        out=blend(self.clean,self.soft,progress(q,0,.68))
-        out=blend(out,self.sheet_bg,progress(q,.04,.90))
-        if out is self.clean or out is self.sheet_bg: out=out.copy()
-        # The native pressed bubble shrinks slightly, then travels as a unit.
-        scale=1-.023*progress(t,1.78,2.04)*(1-progress(t,2.04,2.31))
-        y=mix(self.a[1],self.c[1],q)
+        q=progress(t,2.035,2.545) if opening else 1-progress(t,3.93,4.405)
+        enter=progress(t,2.095,2.58) if opening else 1-progress(t,3.93,4.28)
+        out=blend(self.ed,self.soft,progress(q,0,.91)).copy()
+        scale=1-.033*progress(t,1.78,2.04)*(1-progress(t,2.04,2.31))
+        y=mix(830,474,q)
         if enter>0:
-            s=.79+.21*enter+.009*math.sin(math.pi*enter)
-            px,py=self.panel_xy
-            place(out,self.panel,px,py+(y-self.c[1])+(1-enter)*14,s,progress(enter,.01,.89),(.14,0))
-        place(out,self.card,self.a[0],y,scale)
-        return blend(out,self.menu,progress(q,.995,1))
+            s=.84+.16*enter+.012*math.sin(math.pi*enter)
+            px,py=36,y+192+(1-enter)*12
+            out.paste((50,39,103),(px-120,round(py)-99,px+840,round(py)+971),
+                      attenuate(self.panel_shadow,enter*.24))
+            panel=self.panel
+            if 3.78<t<4.2:
+                p=progress(t,3.78,3.9)*(1-progress(t,3.93,4.2))
+                panel=panel.copy()
+                panel.paste((50,25,61,255),(0,173,720,301),Image.new('L',(720,128),round(p*25)))
+            place(out,panel,px,py,s,progress(enter,.01,.89),(.14,0))
+        self.draw_card(out,self.card,y,scale)
+        return out
 
     @staticmethod
     def glyphs(card, line):
@@ -287,18 +340,21 @@ class Scene:
         return card
 
     def reveal(self,t):
-        if t<=0: return self.ed
-        if t>=1.54: return self.orig
-        card=self.inside(t)
-        x,y=self.a[:2]
-        bg=self.ed.copy()
-        bg.paste(card,(x,y),card.getchannel('A'))
-        return blend(blend(self.ed,bg,progress(t,0,.08)),self.orig,progress(t,1.42,1.54))
+        # Enlarge only the message. Text, timestamp and glow share a
+        # single transform, so the white outline always encloses the effect.
+        pop=progress(t,0,.51)*(1-progress(t,2.05,2.65))
+        if t>=2.65: return self.orig
+        if t<=0: return self.base
+        card=self.inside(t) if t<1.54 else self.nextcard
+        out=self.ed.copy()
+        self.draw_card(out,card,s=1+.56*pop,shadow=pop)
+        return out
 
     def frame(self,t):
-        if t<1.65: return self.typing(t)
+        if t<1.20: return self.typing(t)
+        if t<1.78: return self.base
         if t<4.405: return self.lift(t)
-        if t<6.0: return self.reveal(t-4.45)
+        if t<7.11: return self.reveal(t-4.45)
         if t<8.05: return self.orig
         return self.ending(t)
 
@@ -308,16 +364,11 @@ class Scene:
             q=progress(t,8.05,8.48)
             return self.navigate(self.orig,self.profile,q)
         if t<8.83: return self.profile
-        if t<9.2:
-            q=progress(t,8.83,9.20)
+        if t<9.96:
+            q=progress(t,8.83,9.20)*(1-progress(t,9.75,9.96))
             out=self.profile.copy()
-            area=(468,979,1200,2175)
-            sheet=self.actions.crop(area).convert('RGBA')
-            sheet.putalpha(mask(sheet.size,102))
-            place(out,sheet,468,979,.60+.40*q,progress(q,0,.53),(.83,0))
-            return blend(out,self.actions,progress(q,.985,1))
-        if t<9.75: return self.actions
-        if t<9.96: return blend(self.actions,self.profile,progress(t,9.75,9.96))
+            place(out,self.actions,477,1024,.75+.25*q,progress(q,0,.64),(.83,0))
+            return out
         if t<10.35 or t>=10.99 and t<11.29:
             entering=t<10.35
             q=progress(t,9.96,10.35) if entering else 1-progress(t,10.99,11.29)
@@ -343,7 +394,7 @@ class Scene:
 
 # Times are editorial contact times. Positions are measured by the UI test.
 CUES=dict(message=1.78, original=3.88, profile=8.0, more=8.79, block=9.7, confirm=10.94, back=11.55)
-READ_HOLD=49
+READ_HOLD=18
 CUT=454+READ_HOLD
 END=781+READ_HOLD
 for key in list(CUES):
@@ -359,14 +410,16 @@ class Stage:
         self.work.mkdir(parents=True,exist_ok=True)
         config=load_config(showtime/'profiles/telegram-product.json','full')
         catalog=showtime/'assets/showtime/phones.json'
-        model=next(d for d in json.loads(catalog.read_text())['phones'] if d['id']=='iphone-18-pro-silver')
+        model=next(d for d in json.loads(catalog.read_text())['phones'] if d['id']=='iphone-18-pro-black')
         config['device'].update(model)
         config['device'].update(source=str(catalog.parent/model['source']),top=144,left=849,width=1350)
         config['canvas'].update(width=3048,height=3048)
+        config['background'].update(id='orchid',palette=['#6972ed','#47b4df','#d461b7','#975be9'],
+                                    palette_note='Rose, violet and blue')
         tap=config['tap']
-        tap.update(maximum_diameter_fraction=.246,backdrop_sigma=16)
+        tap.update(maximum_diameter_fraction=.247,backdrop_sigma=16,tint_rgb=[242,244,251])
         # Native-density Showtime layers. Apply lens and downsample only once.
-        if not (work/'geometry.json').exists():
+        if not (work/'geometry.json').exists() or not (work/'profile.json').exists() or json.loads((work/'profile.json').read_text())!=config:
             geom=prepare(config,work)
         else:
             geom=json.loads((work/'geometry.json').read_text())
@@ -391,6 +444,8 @@ class Stage:
             ev['time']=CUES[name]
             if name=='message':
                 ev.update(hold_seconds=.47,hold_timing='hid_dispatch_estimate')
+            offsets=dict(message=-453,original=-585,block=-445)
+            ev['y']+=offsets.get(name,0)/3
             gestures.append(ev)
             frames,_=gesture_frame_map(ev,tap['frames'],tap['anchor_frame'])
             for offset,i in enumerate(frames):
@@ -399,7 +454,11 @@ class Stage:
         assert set(e['id'] for e in gestures)==set(CUES)
         (work/'events.json').write_text(json.dumps(dict(events=gestures,coordinate_space=data['coordinate_space']),indent=2))
         (work/'profile.json').write_text(json.dumps(config,indent=2))
-        self.scene=Scene(src)
+        # Fit the Showtime mesh to the visible square instead of the full phone.
+        from compose_pilot import mesh_background
+        mesh_cfg=dict(config,canvas=dict(width=1980,height=1980))
+        self.bg.paste(mesh_background(mesh_cfg,work).convert('RGB'),(534,72))
+        self.scene=Scene(src,mesh_background)
         self.cache=None
         self.source=None
         self.shell_alpha=self.shell.getchannel("A")
@@ -409,19 +468,8 @@ class Stage:
         screen_region=(self.x,self.y,self.x+w,self.y+h)
         self.mask=ImageChops.multiply(self.mask,ImageOps.invert(self.shell_alpha.crop(screen_region)))
 
-    def camera(self,t):
-        # Keep the draft in view, then guide attention to the first menu item.
-        approach=progress(t,.06,2.65)
-        close=progress(t,3.14,5.18)
-        back=progress(t,6.20,7.50)
-        scale=1+(.78*approach+1.05*close)*(1-back)
-        cx=1524-(120*approach+158*close)*(1-back)
-        cy=1524+(20*approach+66*close-83*math.sin(math.pi*progress(t,1.56,4.30)))*(1-back)
-        return cx,cy,scale
-
     def composite(self,n):
         t=n/FPS
-        real_t=t
         if t>=6.35: t=max(6.35,t-READ_HOLD/FPS)
         screen=self.scene.frame(t)
         if screen is not self.source:
@@ -429,10 +477,8 @@ class Stage:
             self.cache.paste(screen,(self.x,self.y),self.mask)
             self.source=screen
         im=self.cache
-        cx,cy,z=self.camera(t)
-        z+=.051*progress(real_t,5.04,7.27)*(1-progress(t,6.20,7.50))
-        half=1524/z
-        rect=(cx-half,cy-half,cx+half,cy+half)
+        # Fixed reference crop: the composer sits above the lower edge.
+        rect=(534,72,2514,2052)
         # Render the supplied After Effects touch alpha at the measured contact point.
         if n in self.rings:
             x,y,i=self.rings[n]
