@@ -26,7 +26,7 @@ jobs:
       - name: Record on iPhone simulator
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-          (brew install cameroncooke/axe/axe tesseract && python3 -m pip install Pillow) &
+          (brew install xcodegen tesseract && python3 -m pip install Pillow) &
           setup=$!
           mkdir -p evidence
           ditto -x -k download/TGEdited-Simulator.zip "$RUNNER_TEMP/package"
@@ -36,7 +36,23 @@ jobs:
           wait "$setup"
           app=$(find "$RUNNER_TEMP/package" -type d -name '*.app' -prune | head -1)
           export PHONE_MODEL=iphone-18-pro-silver
-          python3 -u recording/native.py "$device" "$app"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+          mkdir -p recording/Host
+          echo 'import UIKit
+          @main class AppDelegate: UIResponder, UIApplicationDelegate { var window: UIWindow? }' > recording/Host/App.swift
+          (cd recording && xcodegen generate)
+          xcodebuild -project recording/Pavel.xcodeproj -scheme Pavel -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:PavelTests test > evidence/xcode.log 2>&1 &
+          testing=$!
+          python3 -u recording/drive.py "$device" &
+          driving=$!
+          while kill -0 "$driving" 2>/dev/null; do
+            if ! kill -0 "$testing" 2>/dev/null; then tail -60 evidence/xcode.log; break; fi
+            sleep 3
+          done
+          if ! kill -0 "$testing" 2>/dev/null && ! test -s evidence/native-capture.mp4; then exit 1; fi
+          wait "$driving"
+          wait "$testing" || tail -50 evidence/xcode.log
       - uses: actions/upload-artifact@v5
         if: always()
         with:
