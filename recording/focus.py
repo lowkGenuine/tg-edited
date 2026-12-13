@@ -67,8 +67,8 @@ def bubble(img,box):
     m=np.clip((arr[:,:,:3].min(2).astype(float)-169)*3,0,255)
     m[15:-15,29:-14]=255
     m[33:-34,19:-4]=255
-    m[:,49:-34]=255
-    m[-18:,46:-46]=255
+    m[:,54:-54]=255
+    m[-18:,54:-54]=255
     # Remove the old wallpaper's green fringe at antialiased edges.
     arr[m<255,:3]=255
     arr[-20:,:49,:3]=255
@@ -78,7 +78,7 @@ def bubble(img,box):
     return layer
 
 class Scene:
-    def __init__(self,src,mesh_background):
+    def __init__(self,src):
         self.src=src
         def get(name):
             im=Image.open(src/(name+'.png')).convert('RGB')
@@ -98,77 +98,44 @@ class Scene:
         self.drafts=[self.ready]+[get(p.stem) for p in sorted(src.glob("draft-*.png"))]
         self.steps=[.17,.251,.339,.451,.599,.678,.755,.834,.92,1.005,1.123]
         self.prepare_draft()
-        self.stage_chat(mesh_background)
+        self.stage_chat()
         self.profile=get("04-profile")
-        raw_actions=get("05-actions")
-        # Use the bottom group of the native More sheet on the short screen.
-        self.actions=raw_actions.crop((477,1469,1158,2151)).convert("RGBA")
+        self.actions=get("05-actions").crop((477,1006,1158,2151)).convert("RGBA")
         self.actions.putalpha(mask(self.actions.size,89))
         self.confirm=get("06-confirm")
         self.after=get("07-after")
+        self.letters=self.split_letters()
 
-    def stage_chat(self,mesh_background):
-        # Regrade the original wallpaper, retaining the line art as a
-        # high-frequency luminance pass. No pixels from the reference movie.
-        self.wall=Image.new("RGB",SIZE)
-        palette=['#88b8f5','#7be8e6','#c7adff','#ff9ed7']
-        self.wall.paste(mesh_background(dict(canvas=dict(width=1206,height=1860),
-            background=dict(palette=palette)),Path('.')).convert("RGB"))
-        def array(im):
-            return np.asarray(im,dtype=np.float32)
-        wall=array(self.wall.crop((0,0,1206,1860)))
-        def pixels(a):
-            return Image.fromarray(np.uint8(np.clip(a,0,255)))
-        pattern=self.final.crop((0,0,1206,1860)).convert('L')
-        detail=array(pattern)-array(pattern.filter(ImageFilter.GaussianBlur(12)))
-        detail[:340]=0
-        detail[340:420]*=np.linspace(0,1,80)[:,None]
-        self.wall.paste(pixels(wall+detail[:,:,None]*.86))
-        # Recover neutral glyphs, reflections and shadows from translucent UI.
-        def glass(im,bg):
-            v=array(im)
-            g=v[:,:,1:]
-            c=np.clip((g[:,:,0:1]-g[:,:,1:])/44,0,1)
-            dark=np.clip(g[:,:,0:1]/175,0,1)
-            tint=np.clip((g[:,:,0:1]-192)/65,0,1)
-            body=(bg*(1-tint)+255*tint)*dark
-            return pixels(v*(1-c)+body*c)
-        header=(0,0,1206,355)
-        head=glass(self.ed.crop(header),wall[:355])
-        ramp=np.clip((355-np.arange(355))/28,0,1)
-        self.wall.paste(head,(0,0),Image.fromarray(np.uint8(255*ramp[:,None])).resize(head.size))
-        self.chat=self.wall.copy()
-        stamp=self.ed.crop((528,1189,678,1255))
-        a=np.clip((array(stamp)[:,:,0:1]-116)/136,0,1)
-        under=array(self.wall.crop((528,648,678,714)))
-        self.chat.paste(pixels(under*.72*(1-a)+255*a),(528,648),mask(stamp.size,33))
-        # Composite the two parts of the native input bar as independent glass.
-        self.fields=[glass(f,wall[1660:1768,180:910]) for f in self.fields]
+    def stage_chat(self):
+        # The blocked chat gives us a keyboard-free native background. Fill
+        # only the area behind the moving message and the new input field.
+        self.chat=self.final.copy()
+        region=(0,2185,1206,2550)
+        sample=self.final.crop((0,1600,1206,1965))
+        detail=np.asarray(sample,dtype=float)-np.asarray(sample.filter(ImageFilter.GaussianBlur(10)))
+        top=self.final.crop((0,2184,1206,2185)).resize(sample.size)
+        low=self.final.crop((0,2550,1206,2551)).resize(sample.size)
+        ramp=Image.linear_gradient("L").resize(sample.size)
+        body=Image.composite(low,top,ramp).filter(ImageFilter.GaussianBlur(17))
+        clean=Image.fromarray(np.uint8(np.clip(np.asarray(body)+detail,0,255)))
+        matte=Image.new('L',sample.size)
+        ImageDraw.Draw(matte).rectangle((-40,9,800,354),fill=255)
+        self.chat.paste(clean,region,matte.filter(ImageFilter.GaussianBlur(5)))
         def compose_bar(frame):
             out=self.chat.copy()
             for rect in ((22,1493,146,1616),(160,1493,1184,1616)):
-                x,y,r,b=rect
-                bg=wall[y+160:b+160,x:r]
-                obj=glass(frame.crop(rect),bg)
-                out.paste(obj,(x,y+160),mask(obj.size,61))
+                obj=frame.crop(rect)
+                out.paste(obj,(rect[0],rect[1]+924),mask(obj.size,61))
             return out
         self.ready=compose_bar(self.ready)
         self.ed=compose_bar(self.ed)
-        self.ed.paste(self.fields[-1],(180,1660))
-        self.ed.paste((0,136,255),(176+self.pens[-1],1660,185+self.pens[-1],1768),self.cursor_alpha)
-        self.box=(180,1660,910,1768)
-        self.soft=self.ed.resize((201,437),L).filter(ImageFilter.GaussianBlur(4)).resize(SIZE,B)
-        self.soft=blend(self.soft,Image.new("RGB",SIZE,"#6e60be"),.115)
-        # Keep the header and the primary group through Delete. Hide the
-        # simulator's long-press tutorial and selection tools in the movie.
-        panel=self.menu.crop((36,1251,756,2081))
-        v=array(panel)
-        g=v[:,:,1:2]
-        bg=wall[666:1496,36:756]
-        panel=pixels((.41*bg+150)*np.clip(g/233,0,1)
-                     +np.maximum(v[:,:,0:1]-g,0)*np.array([.92,-.10,.06]))
-        self.panel=panel.convert("RGBA")
-        self.panel.putalpha(mask(panel.size,85))
+        self.box=(180,2424,910,2532)
+        self.ed.paste(self.fields[-1],self.box)
+        self.ed.paste((0,136,255),(176+self.pens[-1],2424,185+self.pens[-1],2532),self.cursor_alpha)
+        self.soft=self.ed.resize((201,437),L).filter(ImageFilter.GaussianBlur(6)).resize(SIZE,B)
+        self.soft=blend(self.soft,Image.new("RGB",SIZE,"#204e30"),.12)
+        self.panel=self.menu.crop((36,1251,756,2081)).convert("RGBA")
+        self.panel.putalpha(mask(self.panel.size,85))
         self.panel_shadow=Image.new('L',(960,1070))
         self.panel_shadow.paste(self.panel.getchannel('A'),(120,120))
         self.panel_shadow=self.panel_shadow.filter(ImageFilter.GaussianBlur(43))
@@ -176,22 +143,10 @@ class Scene:
         self.draw_card(self.base,self.card)
         self.orig=self.ed.copy()
         self.draw_card(self.orig,self.nextcard)
-        self.final=self.wall.copy()
-        self.draw_card(self.final,self.nextcard)
-        self.final.paste(self.chat.crop((528,648,678,714)),(528,648))
-        pill=Image.open(self.src/'08-chat.png').convert('RGB').crop((466,2418,739,2534))
-        self.final.paste(glass(pill,wall[1660:1776,466:739]),(466,1660),mask(pill.size,58))
 
-    def draw_card(self,out,card,y=830,s=1,shadow=0):
-        x=15+shadow*26
-        if shadow>.001:
-            matte=Image.new("L",(card.width+160,card.height+160))
-            matte.paste(card.getchannel('A'),(80,80))
-            matte=matte.filter(ImageFilter.GaussianBlur(23))
-            shade=Image.new("RGBA",matte.size,(43,21,111,255))
-            shade.putalpha(matte)
-            place(out,shade,x-80,y-80+10*shadow,s,.28*shadow,(80/shade.width,.5))
-        place(out,card,x,y,s,anchor=(0,.5))
+    @staticmethod
+    def draw_card(out,card,y=2207,s=1):
+        place(out,card,15,y,s)
 
     def prepare_draft(self):
         # Obtain each glyph run from the actual composer. A screenshot may be
@@ -236,10 +191,10 @@ class Scene:
         out.paste(field,self.box)
         if i and t<.316:
             v=progress(t,.17,.316)
-            box=(921,1645,1206,1790)
+            box=(921,2410,1206,2552)
             out.paste(blend(self.ready.crop(box),self.ed.crop(box),v),box)
         x=mix(self.pens[max(0,i-1)],self.pens[i],q)
-        out.paste((0,136,255),(176+round(x),1660,185+round(x),1768),self.cursor_alpha)
+        out.paste((0,136,255),(176+round(x),2424,185+round(x),2532),self.cursor_alpha)
         self.draw_card(out,self.card)
         return out
 
@@ -249,11 +204,11 @@ class Scene:
         enter=progress(t,2.095,2.58) if opening else 1-progress(t,3.93,4.28)
         out=blend(self.ed,self.soft,progress(q,0,.91)).copy()
         scale=1-.033*progress(t,1.78,2.04)*(1-progress(t,2.04,2.31))
-        y=mix(830,474,q)
+        y=mix(2207,1428,q)
         if enter>0:
             s=.84+.16*enter+.012*math.sin(math.pi*enter)
             px,py=36,y+192+(1-enter)*12
-            out.paste((50,39,103),(px-120,round(py)-99,px+840,round(py)+971),
+            out.paste((25,45,33),(px-120,round(py)-99,px+840,round(py)+971),
                       attenuate(self.panel_shadow,enter*.24))
             panel=self.panel
             if 3.78<t<4.2:
@@ -273,81 +228,78 @@ class Scene:
         end=int(cols[-1])+4
         return ImageOps.invert(card.crop((36,y0,end,y1)).convert("L")), end
 
-    def inside(self,t,paint=True):
-        """Reveal on a stationary baseline, local to the moving white interior."""
-        q=progress(t,0,.54)
-        w=round(mix(self.card.width,self.nextcard.width,q))
+    def split_letters(self):
+        # The fixture has no touching glyphs. Cut between adjacent runs,
+        # retaining the full antialiased edge from the simulator.
+        letters=[]
+        offset=0
+        for line,string in enumerate(("This looks like a template.","Did you even try?")):
+            ink,_=self.glyphs(self.nextcard,line)
+            xs=np.flatnonzero((np.asarray(ink)>156).any(axis=0))
+            runs=np.split(xs,np.where(np.diff(xs)>1)[0]+1)
+            ids=[offset+i for i,c in enumerate(string) if c!=" "]
+            if len(ids)!=len(runs):
+                raise ValueError("Check capture text and glyph placement")
+            splits=[0]+[(int(a[-1])+int(b[0])+1)//2 for a,b in zip(runs,runs[1:])]+[ink.width]
+            for i,left,right in zip(ids,splits,splits[1:]):
+                letters.append((i,36+left,(13,85)[line],ink.crop((left,0,right,ink.height))))
+            offset+=len(string)+1
+        return letters
+
+    def inside(self,t):
+        """One fixed layout. Resolve the incoming glyphs in reading order."""
+        if t<=0: return self.card
+        if t>=1.46: return self.nextcard
+        w=round(mix(self.card.width,self.nextcard.width,progress(t,0,.66)))
         h=self.card.height
         assert h==self.nextcard.height==168
-        # Keep both rounded end caps and the tail at their native radius.
-        base=self.card
-        card=Image.new("RGBA",(w,h),"white")
-        card.paste(base.crop((0,0,49,h)),(0,0))
-        card.paste(base.crop((base.width-49,0,base.width,h)),(w-49,0))
+        card=Image.new('RGBA',(w,h),'white')
+        card.paste(self.card.crop((0,0,49,h)),(0,0))
+        card.paste(self.card.crop((self.card.width-49,0,self.card.width,h)),(w-49,0))
         card.paste((255,255,255,255),(43,16,w-24,h-16))
         plate=Image.new("RGB",(w,h),"white")
-        for line,(top,bottom) in enumerate(((13,85),(85,153))):
-            dt=t-.43*line
+        for line,top in enumerate((13,85)):
             old,_=self.glyphs(self.card,line)
-            ink,_=self.glyphs(self.nextcard,line)
-            band=Image.new('RGB',(ink.width+11,bottom-top),'white')
-            # The travelling front replaces the previous text in place.
-            y=np.arange(bottom-top,dtype=float)[:,None]
-            f=clamp(dt/.395)
-            edge=-16+f*113
-            alpha=np.clip((y-edge+15)/30,0.,1.)
-            keep=Image.fromarray(np.uint8(255*alpha)).resize(old.size)
-            band.paste((0,0,0),(7,0,7+old.width,old.height),ImageChops.multiply(old,keep))
-            u=clamp((dt-.125)/1.01)
-            if u>0:
-                def flight(v):
-                    v=clamp(v)
-                    return -33.*(1-progress(v,0,.79))
-                def moved(v):
-                    return ink.transform(band.size,Image.Transform.AFFINE,
-                                         (1,0,-7,0,1,-flight(v)),B)
-                # Several delayed, increasingly diffuse impressions of the
-                # same alpha form the tail. There is no glow on the bubble.
-                main=moved(u)
-                energy=progress(u,.05,.31)*(1-progress(u,.57,.97))
-                colors=[(43,242,255),(0,218,255),(31,142,255),(90,72,255)]
-                if paint and energy>0:
-                    for delay,blur,weight,color in zip((.255,.18,.11,.055),(5.2,3.8,2.1,1.3),(.38,.51,.61,.48),colors):
-                        ghost=moved(u-delay).filter(ImageFilter.GaussianBlur(blur))
-                        band.paste(color,(0,0,*band.size),attenuate(ghost,weight*energy))
-                    halo=main.filter(ImageFilter.GaussianBlur(4.5))
-                    band.paste((12,197,255),(0,0,*band.size),attenuate(halo,.42*energy))
-                rgb=[(0,220,255),(0,184,255),(37,70,255),(30,14,142),(0,0,0)]
-                color=tuple(round(np.interp(u,[0,.34,.58,.72,.92],c)) for c in zip(*rgb))
-                band.paste(color if paint else (0,0,0),(0,0,*band.size),attenuate(main,progress(u,.055,.32)))
-            # Clip after blurring. The masks have zero coverage beyond the
-            # text row and feather only inside its first and last few pixels.
-            fade=np.clip(np.minimum(y,bottom-top-1-y)/8,0,1)
-            matte=Image.fromarray(np.uint8(255*fade)).resize(band.size)
-            plate.paste(band,(29,top),matte)
-
-        for src,alpha in ((self.card,1-progress(t,.22,.52)),(self.nextcard,progress(t,.70,1.15))):
-            _,end=self.glyphs(src,1)
-            stamp=src.crop((end,90,src.width-20,h-15)).convert("RGB")
-            plate.paste(stamp,(w-stamp.width-20,90),Image.new("L",stamp.size,round(alpha*255)))
-
-        # Neither the glyph layer nor its blur can touch the outline, tail or
-        # outer wallpaper. The timestamp is independent and remains grey.
-        interior=(32,11,w-16,h-10)
+            plate.paste('black',(36,top,36+old.width,top+old.height),attenuate(old,1-progress(t,0,.19)))
+        # Retain the time in place. Only the "edited" qualifier goes away.
+        end=self.nextcard.width-171  # 7:44 AM, measured from the right cap
+        stamp=self.nextcard.crop((end,90,self.nextcard.width-20,h-15)).convert("RGB")
+        plate.paste(stamp,(w-stamp.width-20,90))
+        _,start=self.glyphs(self.card,1)
+        stop=self.card.width-20-stamp.width
+        qualifier=self.card.crop((start,90,stop,h-15)).convert("RGB")
+        plate.paste(qualifier,(w-20-stamp.width-qualifier.width,90),
+                    Image.new("L",qualifier.size,round(255*(1-progress(t,0,.22)))))
+        glyphs=Image.new("L",(w,h))
+        for i,x,y,g in self.letters:
+            age=t-.16-.024*i
+            if age<=0: break
+            if age>=.22:
+                glyphs.paste(g,(x,y))
+                continue
+            # Same timing as InteractiveTextComponent. The sharp text and
+            # each partial glyph are derived from a single native layout.
+            motion=progress(age,0,.20)
+            scale=.58+.42*(1-(1-clamp(age/.20))**2)
+            blur=6*(1-progress(age,0,.22))
+            tw,th=g.size
+            sub=g.transform((tw+36,th+36),Image.Transform.AFFINE,
+                  (1/scale,0,tw/2-(tw/2+18)/scale,
+                   0,1/scale,th/2-(th/2+18*motion)/scale),B)
+            sub=attenuate(sub.filter(ImageFilter.GaussianBlur(blur)),min(1.0,age/.15))
+            box=(x-18,y-18,x+tw+18,y+th+18)
+            glyphs.paste(ImageChops.lighter(glyphs.crop(box),sub),box)
+        plate.paste('black',(0,0,w,h),glyphs)
+        interior=(32,9,w-16,h-9)
         ink=plate.crop(interior)
-        # Keep the native rounded outline intact even at the two end caps.
         card.paste(ink,interior,mask(ink.size,21))
         return card
 
     def reveal(self,t):
-        # Enlarge only the message. Text, timestamp and glow share a
-        # single transform, so the white outline always encloses the effect.
-        pop=progress(t,0,.51)*(1-progress(t,2.05,2.65))
-        if t>=2.65: return self.orig
         if t<=0: return self.base
-        card=self.inside(t) if t<1.54 else self.nextcard
+        if t>=1.46: return self.orig
         out=self.ed.copy()
-        self.draw_card(out,card,s=1+.56*pop,shadow=pop)
+        self.draw_card(out,self.inside(t))
         return out
 
     def frame(self,t):
@@ -367,7 +319,7 @@ class Scene:
         if t<9.96:
             q=progress(t,8.83,9.20)*(1-progress(t,9.75,9.96))
             out=self.profile.copy()
-            place(out,self.actions,477,1024,.75+.25*q,progress(q,0,.64),(.83,0))
+            place(out,self.actions,477,1006,.75+.25*q,progress(q,0,.64),(.83,0))
             return out
         if t<10.35 or t>=10.99 and t<11.29:
             entering=t<10.35
@@ -394,11 +346,11 @@ class Scene:
 
 # Times are editorial contact times. Positions are measured by the UI test.
 CUES=dict(message=1.78, original=3.88, profile=8.0, more=8.79, block=9.7, confirm=10.94, back=11.55)
-READ_HOLD=18
+READ_HOLD=31
 CUT=454+READ_HOLD
 END=781+READ_HOLD
 for key in list(CUES):
-    if CUES[key]>6.35:
+    if CUES[key]>6.05:
         CUES[key]+=READ_HOLD/FPS
 
 class Stage:
@@ -414,10 +366,10 @@ class Stage:
         config['device'].update(model)
         config['device'].update(source=str(catalog.parent/model['source']),top=144,left=849,width=1350)
         config['canvas'].update(width=3048,height=3048)
-        config['background'].update(id='orchid',palette=['#6972ed','#47b4df','#d461b7','#975be9'],
-                                    palette_note='Rose, violet and blue')
+        config['background'].update(id='meadow',palette=['#e9efcf','#cce6d2','#e1eac2','#c5e3cd'],
+                                    palette_note='Soft green and cream')
         tap=config['tap']
-        tap.update(maximum_diameter_fraction=.247,backdrop_sigma=16,tint_rgb=[242,244,251])
+        tap.update(maximum_diameter_fraction=.175,backdrop_sigma=16,tint_rgb=[173,202,229])
         # Native-density Showtime layers. Apply lens and downsample only once.
         if not (work/'geometry.json').exists() or not (work/'profile.json').exists() or json.loads((work/'profile.json').read_text())!=config:
             geom=prepare(config,work)
@@ -444,7 +396,7 @@ class Stage:
             ev['time']=CUES[name]
             if name=='message':
                 ev.update(hold_seconds=.47,hold_timing='hid_dispatch_estimate')
-            offsets=dict(message=-453,original=-585,block=-445)
+            offsets=dict(message=924,original=369)
             ev['y']+=offsets.get(name,0)/3
             gestures.append(ev)
             frames,_=gesture_frame_map(ev,tap['frames'],tap['anchor_frame'])
@@ -454,11 +406,7 @@ class Stage:
         assert set(e['id'] for e in gestures)==set(CUES)
         (work/'events.json').write_text(json.dumps(dict(events=gestures,coordinate_space=data['coordinate_space']),indent=2))
         (work/'profile.json').write_text(json.dumps(config,indent=2))
-        # Fit the Showtime mesh to the visible square instead of the full phone.
-        from compose_pilot import mesh_background
-        mesh_cfg=dict(config,canvas=dict(width=1980,height=1980))
-        self.bg.paste(mesh_background(mesh_cfg,work).convert('RGB'),(534,72))
-        self.scene=Scene(src,mesh_background)
+        self.scene=Scene(src)
         self.cache=None
         self.source=None
         self.shell_alpha=self.shell.getchannel("A")
@@ -470,15 +418,23 @@ class Stage:
 
     def composite(self,n):
         t=n/FPS
-        if t>=6.35: t=max(6.35,t-READ_HOLD/FPS)
+        if t>=6.05: t=max(6.05,t-READ_HOLD/FPS)
         screen=self.scene.frame(t)
         if screen is not self.source:
             self.cache=self.base.copy()
             self.cache.paste(screen,(self.x,self.y),self.mask)
             self.source=screen
         im=self.cache
-        # Fixed reference crop: the composer sits above the lower edge.
-        rect=(534,72,2514,2052)
+        # Dolly into the bottom of the chat and let it settle before the
+        # reveal. Keep every glyph on a stable baseline during playback.
+        enter=progress(t,.02,1.66)
+        focus=progress(t,2.38,4.36)
+        leave=progress(t,6.12,7.53)
+        level=(.59*enter+.42*focus)*(1-leave)
+        side=3048/(1+level)
+        bottom=3048-(159*enter+28*focus)*(1-leave)
+        cx=1524-54*focus*(1-leave)
+        rect=(cx-side/2,bottom-side,cx+side/2,bottom)
         # Render the supplied After Effects touch alpha at the measured contact point.
         if n in self.rings:
             x,y,i=self.rings[n]
