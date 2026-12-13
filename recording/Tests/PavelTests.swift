@@ -4,7 +4,7 @@ final class PavelTests: XCTestCase {
     @MainActor
     func testDemo() throws {
         let app = XCUIApplication(bundleIdentifier: "org.lowkgenuine.TGEdited")
-        app.launchArguments = ["--wait-for-pavel-draft", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["--step-pavel-draft", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -12,7 +12,7 @@ final class PavelTests: XCTestCase {
         let instruction = folder.appendingPathComponent("input.txt")
         let done = folder.appendingPathComponent("done.txt")
         try Data().write(to: ready)
-        let deadline = Date().addingTimeInterval(360)
+        let deadline = Date().addingTimeInterval(720)
         while Date() < deadline {
             guard let text = try? String(contentsOf: instruction, encoding: .utf8) else {
                 Thread.sleep(forTimeInterval: 0.05)

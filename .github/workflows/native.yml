@@ -1,15 +1,15 @@
 name: Pavel MP4
 on:
   push:
-    branches: [video/pavel-mp4]
-    paths: ['recording/native.py', '.github/workflows/native.yml']
+    branches: [video/show-original-v2]
+    paths: ['recording/drive.py', '.github/workflows/native.yml']
 permissions:
   contents: read
   actions: read
 jobs:
   capture:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: TGEdited-Simulator
-          run-id: 49037885954
+          run-id: 49081338181
           github-token: ${{ github.token }}
           path: download
       - uses: actions/setup-python@v6
@@ -44,51 +44,7 @@ jobs:
           (cd recording && xcodegen generate)
           xcodebuild -project recording/Pavel.xcodeproj -scheme Pavel -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:PavelTests test > evidence/xcode.log 2>&1 &
           testing=$!
-          sed -i '' '/^TestCapture(sys.argv/d' recording/drive.py
-          cat > recording/take.py <<'PY'
-          from drive import TestCapture, Path, sys, time
-          from PIL import Image
-          class DemoTake(TestCapture):
-              def labels(self, im, box, *args):
-                  # The first-launch keyboard sheet has a blue Continue button at y=826.
-                  region = im.crop((480,2440,726,2515))
-                  if sum(1 for r,g,b in list(region.get_flattened_data()) if b>195 and b-r>120)>250:
-                      yield ("Continue", "Continue", (201,826))
-          
-              def scene(self):
-                  self.trigger.touch()
-                  time.sleep(3.9)
-                  self.checkpoint("01-edited")
-                  self.touch("message",(145,452),.9)
-                  time.sleep(1.0)
-                  self.checkpoint("02-menu")
-                  self.touch("original",(98,477))
-                  time.sleep(2.5)
-                  self.checkpoint("03-original")
-                  self.touch("profile",(202,82))
-                  time.sleep(1.1)
-                  self.checkpoint("04-profile")
-                  self.touch("more",(350,317))
-                  time.sleep(.8)
-                  self.checkpoint("05-actions")
-                  self.touch("block",(236,684))
-                  time.sleep(.9)
-                  im = self.snap("06-confirm")
-                  red = im.crop((850,1470,1190,1660))
-                  points = [(n%red.width,n//red.width) for n,(r,g,b) in enumerate(red.get_flattened_data()) if r>200 and g<110 and b<120]
-                  if len(points)>1000:
-                      self.touch("confirm",((850+sum(p[0] for p in points)/len(points))/3,(1470+sum(p[1] for p in points)/len(points))/3))
-                  else:
-                      self.touch("confirm",(272,521))
-                  time.sleep(1.8)
-                  self.checkpoint("07-after")
-                  self.touch("back",(30,84))
-                  time.sleep(2.4)
-                  self.checkpoint("08-chat")
-          
-          DemoTake(sys.argv[1], None, Path("evidence").resolve(), None).record()
-          PY
-          python3 -u recording/take.py "$device" &
+          python3 -u recording/drive.py "$device" &
           driving=$!
           while kill -0 "$driving" 2>/dev/null; do
             if ! kill -0 "$testing" 2>/dev/null; then tail -60 evidence/xcode.log; break; fi

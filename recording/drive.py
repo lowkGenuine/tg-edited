@@ -1,9 +1,19 @@
-from native import Capture, command, Path, subprocess, sys, time, re
-from record import wait_for
+"""One screenshot per acknowledged draft character, then the native reveal and block."""
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image
+from record import Demo, wait_for
 import os, signal, json
 
 
-class TestCapture(Capture):
+class TestCapture(Demo):
+    def snap(self, name):
+        path = self.run / (name + ".png")
+        self.simctl("io", self.simulator, "screenshot", str(path))
+        return Image.open(path).convert("RGB")
+
     def send(self, value):
         done = self.channel / "done.txt"
         done.unlink(missing_ok=True)
@@ -11,7 +21,7 @@ class TestCapture(Capture):
         tmp.write_text(value)
         tmp.replace(self.channel / "input.txt")
         if value != "quit":
-            wait_for(done.exists, "XCTest input " + value, 35)
+            wait_for(done.exists, "XCTest input " + value, 70)
 
     def touch(self, name, xy, hold=None):
         x, y = xy
@@ -21,21 +31,40 @@ class TestCapture(Capture):
         print("Input", event)
         time.sleep(.45)
 
-    def find(self, name, pattern, box=(0, 100, 402, 860), last=False):
-        hit = super().find(name, pattern, box, last)
-        if hit or name == "blocked":
-            return hit
-        self.send("tree")
-        tree = (self.channel / "tree.txt").read_text()
-        (self.run / (name + "-tree.txt")).write_text(tree)
-        for row in tree.splitlines():
-            if not any(re.search(pattern, w, re.I) for w in row.replace("'", "").split()):
-                continue
-            match = re.search(r"\{\{([\d.]+), ([\d.]+)\}, \{([\d.]+), ([\d.]+)\}\}", row)
-            if match:
-                x,y,w,h = map(float, match.groups())
-                if h < 90 and box[1] < y+h/2 < box[3]:
-                    return (x+w/2, y+h/2)
+    def scene(self):
+        for i in range(1, len("Aw, thanks!") + 1):
+            self.trigger.touch()
+            wait_for(lambda: not self.trigger.exists(), "composer update", 35)
+            time.sleep(.28)
+            self.checkpoint(f"draft-{i:02d}")
+        self.checkpoint("01-edited")
+        self.touch("message",(117,450),.78)
+        time.sleep(.8)
+        self.checkpoint("02-menu")
+        self.touch("original",(106,489))
+        time.sleep(2.6)
+        self.checkpoint("03-original")
+        self.touch("profile",(202,82))
+        time.sleep(.85)
+        self.checkpoint("04-profile")
+        self.touch("more",(350,317))
+        time.sleep(.6)
+        self.checkpoint("05-actions")
+        self.touch("block",(236,684))
+        time.sleep(.7)
+        im = self.snap("06-confirm")
+        red = im.crop((710,1470,1070,1660))
+        points = [(n%red.width,n//red.width) for n,(r,g,b) in enumerate(red.get_flattened_data())
+                  if r>200 and g<110 and b<120]
+        if len(points)<1000:
+            raise RuntimeError("Missing simulator block confirmation")
+        self.touch("confirm",((710+sum(p[0] for p in points)/len(points))/3,
+                              (1470+sum(p[1] for p in points)/len(points))/3))
+        time.sleep(1.4)
+        self.checkpoint("07-after")
+        self.touch("back",(30,84))
+        time.sleep(1.6)
+        self.checkpoint("08-chat")
 
     def record(self):
         sim = self.simulator
@@ -54,8 +83,8 @@ class TestCapture(Capture):
             print(log.read_text())
             for i in range(3):
                 im = self.snap(f"keyboard{i}")
-                if not any(re.search("continue|sliding|compose a word", label, re.I)
-                           for label, _, _ in self.labels(im, (0,720,402,868))):
+                area = im.crop((480,2440,726,2515))
+                if sum(1 for r,g,b in area.get_flattened_data() if b>195 and b-r>120) <= 250:
                     break
                 self.touch("tutorial", (201,826))
                 time.sleep(1.0)
@@ -67,11 +96,12 @@ class TestCapture(Capture):
             self.end = time.monotonic() - self.start
             if rec.poll() is None:
                 rec.send_signal(signal.SIGINT)
-                rec.wait(timeout=45)
+                rec.wait(timeout=90)
             self.save_events()
             (self.run / "checkpoints.json").write_text(json.dumps(self.checkpoints))
             self.send("quit")
             print(log.read_text())
 
 
-TestCapture(sys.argv[1], None, Path("evidence").resolve(), None).record()
+if __name__ == "__main__":
+    TestCapture(sys.argv[1], None, Path("evidence").resolve(), None).record()
