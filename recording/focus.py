@@ -211,53 +211,89 @@ class Scene:
         place(out,self.card,self.a[0],y,scale)
         return blend(out,self.menu,progress(q,.995,1))
 
-    def reveal(self,t):
-        # The same timing and tracks as the Core Animation implementation.
-        # Sample directly to avoid dropped presentation frames on a busy host.
-        if t<=0: return self.ed
-        if t>=1.48: return self.orig
-        q=progress(t,0,.66)
+    @staticmethod
+    def glyphs(card, line):
+        # Preserve the independently rendered grey timestamp.
+        a=np.asarray(card)
+        y0,y1=((13,85),(85,153))[line]
+        cols=np.where((a[y0:y1,:,0]<85).any(axis=0))[0]
+        end=int(cols[-1])+4
+        return ImageOps.invert(card.crop((36,y0,end,y1)).convert("L")), end
+
+    def inside(self,t,paint=True):
+        """Reveal on a stationary baseline, local to the moving white interior."""
+        q=progress(t,0,.54)
         w=round(mix(self.card.width,self.nextcard.width,q))
-        h=round(mix(self.card.height,self.nextcard.height,q))
-        x=self.a[0]
-        y=round(mix(self.a[1],self.b[1],q))
-        bg=blend(self.clean,self.clean2,q).copy()
-        card=self.card.resize((w,h),B)
-        card.paste((255,255,255,255),(35,15,w-22,h-14))
-        white=Image.new('RGB',(w,h),'white')
-        for entering,src in [(False,self.card),(True,self.nextcard)]:
-            # Isolate grey time / edit metadata from the second text line.
-            pix=np.asarray(src)
-            dark=(pix[86:h-18,:,0]<85)
-            end=int(np.where(dark.sum(0)>0)[0][-1])+5
-            stamp=src.crop((end,90,src.width-20,h-15)).convert('RGB')
-            a=progress(t,.34,.75) if entering else 1-progress(t,0,.32)
-            white.paste(stamp,(w-stamp.width-20,90),Image.new('L',stamp.size,round(a*255)))
-            for line,(top,bottom) in enumerate(((15,86),(86,h-15))):
-                dt=t-line*.14-(.29 if entering else 0)
-                u=clamp(dt/(1.05 if entering else .38))
-                if (entering and u<=0) or (not entering and u>=1): continue
-                times=[0,.15,.32,.52,.72,.88,1] if entering else [0,.4,1]
-                def track(inn,ex):
-                    return float(np.interp(u,times,inn if entering else ex))
-                dy=track([.61,.50,.24,.036,-.028,-.006,0],[0,-.08,-.44])*66
-                scale=track([.91,.93,.966,.998,1.006,1.001,1],[1,.99,.94])
-                opacity=track([0,.12,.48,.88,1,1,1],[1,.72,0])
-                right=end if line else src.width-20
-                # Sample the original glyph coverage only, preserving kerning.
-                strip=src.crop((36,top,right,bottom)).convert('L')
-                ink=ImageOps.invert(strip)
-                pivot=(src.width/2-36)
-                transform=(1/scale,0,pivot-(36+pivot)/scale,0,1/scale,strip.height/2-(strip.height/2+top+dy)/scale)
-                image=ink.transform((w,h),Image.Transform.AFFINE,transform,B)
-                # Feather at the line boundary so outgoing and incoming glyphs never intersect.
-                ys=np.arange(h,dtype=float)
-                band=np.clip((86-ys if line==0 else ys-86)/7,0,1)
-                image=ImageChops.multiply(image,Image.fromarray(np.uint8(band*255).reshape(h,1)).resize((w,h)))
-                white.paste((0,0,0),(0,0,w,h),attenuate(image,opacity))
-        card.paste(white.crop((32,11,w-15,h-10)),(32,11))
-        place(bg,card,x,y,1)
-        return blend(blend(self.ed,bg,progress(t,0,.075)),self.orig,progress(t,1.30,1.48))
+        h=self.card.height
+        assert h==self.nextcard.height==168
+        # Keep both rounded end caps and the tail at their native radius.
+        base=self.card
+        card=Image.new("RGBA",(w,h),"white")
+        card.paste(base.crop((0,0,49,h)),(0,0))
+        card.paste(base.crop((base.width-49,0,base.width,h)),(w-49,0))
+        card.paste((255,255,255,255),(43,16,w-24,h-16))
+        plate=Image.new("RGB",(w,h),"white")
+        for line,(top,bottom) in enumerate(((13,85),(85,153))):
+            dt=t-.43*line
+            old,_=self.glyphs(self.card,line)
+            ink,_=self.glyphs(self.nextcard,line)
+            band=Image.new('RGB',(ink.width+11,bottom-top),'white')
+            # The travelling front replaces the previous text in place.
+            y=np.arange(bottom-top,dtype=float)[:,None]
+            f=clamp(dt/.395)
+            edge=-16+f*113
+            alpha=np.clip((y-edge+15)/30,0.,1.)
+            keep=Image.fromarray(np.uint8(255*alpha)).resize(old.size)
+            band.paste((0,0,0),(7,0,7+old.width,old.height),ImageChops.multiply(old,keep))
+            u=clamp((dt-.125)/1.01)
+            if u>0:
+                def flight(v):
+                    v=clamp(v)
+                    return -33.*(1-progress(v,0,.79))
+                def moved(v):
+                    return ink.transform(band.size,Image.Transform.AFFINE,
+                                         (1,0,-7,0,1,-flight(v)),B)
+                # Several delayed, increasingly diffuse impressions of the
+                # same alpha form the tail. There is no glow on the bubble.
+                main=moved(u)
+                energy=progress(u,.05,.31)*(1-progress(u,.57,.97))
+                colors=[(43,242,255),(0,218,255),(31,142,255),(90,72,255)]
+                if paint and energy>0:
+                    for delay,blur,weight,color in zip((.255,.18,.11,.055),(5.2,3.8,2.1,1.3),(.38,.51,.61,.48),colors):
+                        ghost=moved(u-delay).filter(ImageFilter.GaussianBlur(blur))
+                        band.paste(color,(0,0,*band.size),attenuate(ghost,weight*energy))
+                    halo=main.filter(ImageFilter.GaussianBlur(4.5))
+                    band.paste((12,197,255),(0,0,*band.size),attenuate(halo,.42*energy))
+                rgb=[(0,220,255),(0,184,255),(37,70,255),(30,14,142),(0,0,0)]
+                color=tuple(round(np.interp(u,[0,.34,.58,.72,.92],c)) for c in zip(*rgb))
+                band.paste(color if paint else (0,0,0),(0,0,*band.size),attenuate(main,progress(u,.055,.32)))
+            # Clip after blurring. The masks have zero coverage beyond the
+            # text row and feather only inside its first and last few pixels.
+            fade=np.clip(np.minimum(y,bottom-top-1-y)/8,0,1)
+            matte=Image.fromarray(np.uint8(255*fade)).resize(band.size)
+            plate.paste(band,(29,top),matte)
+
+        for src,alpha in ((self.card,1-progress(t,.22,.52)),(self.nextcard,progress(t,.70,1.15))):
+            _,end=self.glyphs(src,1)
+            stamp=src.crop((end,90,src.width-20,h-15)).convert("RGB")
+            plate.paste(stamp,(w-stamp.width-20,90),Image.new("L",stamp.size,round(alpha*255)))
+
+        # Neither the glyph layer nor its blur can touch the outline, tail or
+        # outer wallpaper. The timestamp is independent and remains grey.
+        interior=(32,11,w-16,h-10)
+        ink=plate.crop(interior)
+        # Keep the native rounded outline intact even at the two end caps.
+        card.paste(ink,interior,mask(ink.size,21))
+        return card
+
+    def reveal(self,t):
+        if t<=0: return self.ed
+        if t>=1.54: return self.orig
+        card=self.inside(t)
+        x,y=self.a[:2]
+        bg=self.ed.copy()
+        bg.paste(card,(x,y),card.getchannel('A'))
+        return blend(blend(self.ed,bg,progress(t,0,.08)),self.orig,progress(t,1.42,1.54))
 
     def frame(self,t):
         if t<1.65: return self.typing(t)

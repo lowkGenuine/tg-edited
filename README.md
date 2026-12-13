@@ -22,7 +22,7 @@ git apply /path/to/tg-edited/feature/show-original.patch
 
 Supply an available plain-text revision with `controllerInteraction.setOriginal(text, for: messageId, edited: currentText)`. Pass `nil` to remove it. Only a single eligible edited text message with a matching current version gets the action. The prior version is scoped to the chat controller. Revealing it requests a native relayout and leaves the stored message untouched. A real integration needs its own authorized revision source and retention policy.
 
-The transition adapts [Number pop-in](https://transitions.dev/transitions/number-pop-in/) to lines rendered by Telegram. The old lines rise out over 380 ms. Their replacements start at 290 ms, staggered by 140 ms, and ease into place over 1.05 seconds. The two-line demo takes 1.48 seconds. Reduce Motion skips the animated strips.
+The old text stays in place while a vertical mask clears each line from the top. The replacement drops in cyan, passes through blue and settles in the current text color. Delayed glyph masks form a short trail. Each line clips its own glow inside the text viewport. The second line starts 430 ms after the first in the two-line demo. Reduce Motion skips the effect.
 
 Keep [demo/pavel.patch](demo/pavel.patch) separate. It seeds the conversation, enters the draft and handles block state on the simulator only.
 
